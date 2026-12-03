@@ -291,8 +291,8 @@ docker run --rm --gpus all -v $PWD:/repo ghcr.io/mapmindai/tritonserver_amd64:la
 python benchmark/profile_components.py --model da3_base_5 --trt-profile output_da3_vo_profile/trt/profile.json \
   --trt-layers output_da3_vo_profile/trt/layers.json --output output_da3_vo_profile/da3_base_5_trt_fp16.json
 
-# charts
-python benchmark/plot_benchmark.py --output-dir docs/images \
+# charts (then copy the PNGs into this wiki's images/ folder)
+python benchmark/plot_benchmark.py --output-dir output_da3_vo_charts \
   --latency output_da3_vo_latency/gpu.json output_da3_vo_latency/cpu.json \
   --latency-labels "GPU: GTX 1650 Ti, Triton ONNX Runtime" "CPU only: onnxruntime, 12 threads" \
   --profiles output_da3_vo_profile/da3_base_5_cpu.json output_da3_vo_profile/da3_base_5_trt_fp16.json \

@@ -153,7 +153,7 @@ python benchmark/benchmark.py --models da3_small_2 da3_small_5 da3_small_10 da3_
 python benchmark/benchmark.py --models da3_base_10 --backend onnxruntime $SEQ \
   --warmup 1 --output-dir output_da3_vo_benchmark_base10_cpu   # 4 GB GPU: CPU only
 
-# chart
-python benchmark/plot_benchmark.py --output-dir docs/images \
+# chart (then copy the PNG into this wiki's images/ folder)
+python benchmark/plot_benchmark.py --output-dir output_da3_vo_charts \
   --results output_da3_vo_benchmark/results.json output_da3_vo_benchmark_base10_cpu/results.json
 ```
