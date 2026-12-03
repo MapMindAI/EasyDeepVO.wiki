@@ -2,4 +2,5 @@
 
 **Benchmark**
 
-- [DA3 Models for DA3-only VO](Benchmark---DA3-Models-for-DA3-VO)
+- [DA3 VO Accuracy](Benchmark---DA3-VO-Accuracy)
+- [DA3 VO Inference Time](Benchmark---DA3-VO-Inference-Time)
