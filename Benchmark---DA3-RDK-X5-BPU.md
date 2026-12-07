@@ -44,6 +44,34 @@ length.
 these sequences; the final build's calibration uses other recordings plus the back/left views of the last two
 sequences (their front views are evaluated here).
 
+## Final quantization
+
+Mixed int8 / int16 post-training quantization (`rdk/build_bpu_model.py`, `INT16_NAME_PARTS` via `node_info`):
+
+| int16 on the BPU | int8 on the BPU (hb_mapper's default) |
+| --- | --- |
+| Softmax (hmct decomposes it: ReduceMax, exp lookup table, ReduceSum, reciprocal lookup table, Mul) | Q/K/V, projection, fc1/fc2 (Gemm as Conv) |
+| LayerNorm pieces (ReduceMean, Sub, Mul, rsqrt lookup table, scale, bias) | the two attention MatMuls (QKᵀ and P @ V): int16 isn't supported there |
+| residual `Add`s, layer-scale `Mul`s (`ls1` / `ls2`) | patch-embedding conv |
+| GELU (lookup table) | DPT depth head convs, Resize, ConvTranspose |
+| attention scaling `Mul`s | camera head (Gemm as Conv) |
+| the split's `Clip` and `Sub`; its `Mul(128)` takes int16 in and outputs int8 | |
+
+Before quantization, the ONNX rewrite splits every attention product (exact in float):
+
+```
+small = Clip(P, 0, 1/128)
+large = P - small
+out   = (small * 128) @ V * (1/128)  +  large @ V
+```
+
+The `Clip` must be int16, otherwise it inherits P's int8 range and the split does nothing.
+
+- **CPU:** a few ops chosen by hb_mapper, e.g. the camera head's quaternion-to-matrix `ScatterND`s and some reshapes.
+- **Inputs and outputs:** float32.
+- **Calibration:** `max`, asymmetric activations, 42 windows of 5 frames.
+- **Compile:** march `bayes-e`, O3; the result is a 373 MB `.bin`.
+
 ## What broke accuracy, and the fixes
 
 1. **hobot_dnn's `pyeasy_dnn` (3.0.4) corrupts float32 inputs**: it copies only the first quarter of the input
