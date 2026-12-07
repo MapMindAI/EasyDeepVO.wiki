@@ -6,4 +6,4 @@ DA3 ONNX exports (small_2/5/10, base_5/10) for the DA3-only VO (`da3_vo`). Recom
 
 - [DA3 VO Accuracy](Benchmark---DA3-VO-Accuracy): pose accuracy against COLMAP ground truth on four sequences, and the model recommendation.
 - [DA3 VO Inference Time](Benchmark---DA3-VO-Inference-Time): GPU vs CPU-only speed, and where the time goes inside `da3_base_5` (dataflow, self- / cross-frame attention, MLP, heads; CPU and TensorRT).
-- [DA3 on the RDK X5 BPU](Benchmark---DA3-RDK-X5-BPU): `da3_small_5` compiled for the RDK X5 BPU, speed and int8 pose accuracy (work in progress).
+- [DA3 on the RDK X5 BPU](Benchmark---DA3-RDK-X5-BPU): `da3_small_5` compiled for the RDK X5 BPU, 1.1 s per VO frame with VO accuracy close to FP32.
