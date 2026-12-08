@@ -102,7 +102,7 @@ global-attention blocks take ~2.7 s of the 4.2 s compiler estimate. Measured on 
 | `compile_mode: bandwidth` | 697 ms | |
 | query tiling, 2 tiles | 692 ms | |
 
-Board VO with the folded split (rot / t-dir error deg, ATE %; v2 → fused):
+Board VO with the fused split (build before the V-weight fold, which is exact in float; rot / t-dir error deg, ATE %; v2 → fused):
 
 | sequence | rot | t-dir | ATE |
 | --- | --- | --- | --- |
