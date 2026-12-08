@@ -1,7 +1,7 @@
 # Benchmark - DA3 on the RDK X5 BPU
 
 Inference time and pose accuracy of `da3_small_5` compiled for the BPU of a D-Robotics RDK X5 (Bayes-e,
-10 TOPS int8, 8 GB). Code: [`rdk/`](https://github.com/MapMindAI/EasyDA3/tree/rdk_x5/rdk) and the `rdk_bpu` backend in
+10 TOPS int8, 8 GB). Code: [`rdk/`](https://github.com/MapMindAI/EasyDA3/tree/master/rdk) and the `rdk_bpu` backend in
 `da3_vo`, [PR #6](https://github.com/MapMindAI/EasyDA3/pull/6). Run date 2026-12-04.
 
 ## Summary
@@ -23,7 +23,7 @@ Measured with `hrt_model_exec perf` (1 thread); `benchmark.py --backend rdk_bpu`
 Python. Per VO frame = ms per call ÷ (N − 1), window overlap 1. For scale: the same model on a GTX 1650 Ti takes
 881 ms per call ([Inference Time](Benchmark---DA3-VO-Inference-Time)).
 
-The model is memory-bound (compiler estimate: 17.7 GB of DDR traffic per call). The default ION pool (136 MB)
+The compiler estimates 17.7 GB of DDR traffic per call; the int16 softmax `Exp` LUT and the attention split dominate. The default ION pool (136 MB)
 cannot load it: set ION to 512MB+1024MB+1024MB with `srpi-config` and reboot.
 
 ## Accuracy
@@ -88,8 +88,33 @@ The `Clip` must be int16, otherwise it inherits P's int8 range and the split doe
 
 int16 and the second MatMul cost 26% latency over all-int8.
 
+## Speed experiments (not adopted)
+
+Follow-up attention rewrites ([PR #7](https://github.com/MapMindAI/EasyDA3/pull/7)), run date 2026-12-08. The 4
+global-attention blocks take ~2.7 s of the 4.2 s compiler estimate. Measured on one global block (O2 compile):
+
+| change | global block | result |
+| --- | --- | --- |
+| none | 717 ms | |
+| unnormalized attention, `(exp(S) @ V) / sum` | 372 ms | int8 `exp(S)` loses small weights: focal error 1.5% → 13% |
+| split folded into softmax row sums and V weights | 644 ms | full model O3 on the board: 4,424 → 4,362 ms, VO accuracy unchanged |
+| per-head QKV projections | 678 ms | |
+| `compile_mode: bandwidth` | 697 ms | |
+| query tiling, 2 tiles | 692 ms | |
+
+Board VO with the folded split (rot / t-dir error deg, ATE %; v2 → fused):
+
+| sequence | rot | t-dir | ATE |
+| --- | --- | --- | --- |
+| DJI_20261026125945_0013_D | 0.54 → 0.57 | 6.54 → 5.37 | 2.63 → 2.44 |
+| VID_20260902_113042_00_006 | 1.72 → 0.88 | 4.07 → 3.10 | 2.16 → 2.64 |
+| VID_20260904_153909 | 1.44 → 1.58 | 11.35 → 12.45 | 6.29 → 6.73 |
+| VID_20260904_155849_009 | 3.06 → 3.07 | 9.20 → 9.96 | 5.68 → 5.68 |
+
+Larger gains need a DA3 re-export: a 448×252 input cuts tokens by 20%, 3-frame windows cut global attention ~2.8×.
+
 ## Build
 
-[`rdk/README.md`](https://github.com/MapMindAI/EasyDA3/blob/rdk_x5/rdk/README.md) has the steps. On a 12-core
+[`rdk/README.md`](https://github.com/MapMindAI/EasyDA3/blob/master/rdk/README.md) has the steps. On a 12-core
 host: calibration (40 windows, `max` asymmetric) ~8 min, O3 compile ~4.5 h. hbdk's compile cache is
 `bayes`-only, so every build pays the full compile.
