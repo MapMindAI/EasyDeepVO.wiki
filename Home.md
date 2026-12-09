@@ -1,4 +1,4 @@
-Welcome to the EasyDA3 wiki!
+Welcome to the EasyDeepVO wiki!
 
 ## Benchmark
 

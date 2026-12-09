@@ -1,7 +1,7 @@
 # Benchmark - DA3 VO Inference Time
 
 Inference time of the five DA3 ONNX exports used by `da3_vo`, on GPU and CPU only, and a breakdown of where the
-time goes inside `da3_base_5` (run date 2026-12-03). Code: [`da3_vo/`](https://github.com/MapMindAI/EasyDA3/tree/master/da3_vo) and [`benchmark/`](https://github.com/MapMindAI/EasyDA3/tree/master/benchmark), added in [PR #5](https://github.com/MapMindAI/EasyDA3/pull/5).
+time goes inside `da3_base_5` (run date 2026-12-03). Code: [`da3_vo/`](https://github.com/MapMindAI/EasyDeepVO/tree/master/da3_vo) and [`benchmark/`](https://github.com/MapMindAI/EasyDeepVO/tree/master/benchmark), added in [PR #5](https://github.com/MapMindAI/EasyDeepVO/pull/5).
 
 ## Summary
 
@@ -17,7 +17,7 @@ Model choice and pose accuracy: [Accuracy](Benchmark---DA3-VO-Accuracy).
 
 ## Speed: GPU vs CPU only
 
-Inference time per model with the same 5 real frames, measured with [`benchmark/benchmark_latency.py`](https://github.com/MapMindAI/EasyDA3/blob/master/benchmark/benchmark_latency.py) (1 warm-up and
+Inference time per model with the same 5 real frames, measured with [`benchmark/benchmark_latency.py`](https://github.com/MapMindAI/EasyDeepVO/blob/master/benchmark/benchmark_latency.py) (1 warm-up and
 5 timed calls). **Per VO frame** = latency per call ÷ (N − 1): with window overlap 1, each call yields N − 1 new
 frames.
 
@@ -42,7 +42,7 @@ frames.
 
 ## Where the time goes in `da3_base_5`
 
-[`benchmark/profile_components.py`](https://github.com/MapMindAI/EasyDA3/blob/master/benchmark/profile_components.py) runs the model in onnxruntime with profiling on, or reads a TensorRT engine
+[`benchmark/profile_components.py`](https://github.com/MapMindAI/EasyDeepVO/blob/master/benchmark/profile_components.py) runs the model in onnxruntime with profiling on, or reads a TensorRT engine
 profile, and assigns every kernel to a stage of the model by its ONNX node name. There are four stages:
 
 1. **Per image**: patch embedding and blocks 0–4 of the DINOv2 backbone (ViT-B). These blocks attend only
@@ -274,27 +274,27 @@ IMG=$D/VID_20260902_113042_00_006/images/front
 
 # speed: GPU (Triton) and CPU only
 python benchmark/benchmark_latency.py --backend triton --triton-url localhost:8101 --image-dir $IMG \
-  --output output_da3_vo_latency/gpu.json
+  --output output/da3_vo_latency/gpu.json
 python benchmark/benchmark_latency.py --backend onnxruntime --ort-providers CPUExecutionProvider \
-  --image-dir $IMG --output output_da3_vo_latency/cpu.json
+  --image-dir $IMG --output output/da3_vo_latency/cpu.json
 
 # where the time goes in da3_base_5 (CPU)
 python benchmark/profile_components.py --model da3_base_5 --providers CPUExecutionProvider \
-  --image-dir $IMG --runs 10 --warmup 2 --output output_da3_vo_profile/da3_base_5_cpu.json
+  --image-dir $IMG --runs 10 --warmup 2 --output output/da3_vo_profile/da3_base_5_cpu.json
 
 # where the time goes in da3_base_5 (GPU, TensorRT FP16; run trtexec inside the Triton image)
 docker run --rm --gpus all -v $PWD:/repo ghcr.io/mapmindai/tritonserver_amd64:latest \
   /usr/src/tensorrt/bin/trtexec \
   --onnx=/repo/third_party/EasyTensorRT/model_repository/depthanything3_onnx/1/da3_base_5_504x280.onnx \
   --fp16 --precisionConstraints=obey --profilingVerbosity=detailed --separateProfileRun --iterations=20 \
-  --exportProfile=/repo/output_da3_vo_profile/trt/profile.json --exportLayerInfo=/repo/output_da3_vo_profile/trt/layers.json
-python benchmark/profile_components.py --model da3_base_5 --trt-profile output_da3_vo_profile/trt/profile.json \
-  --trt-layers output_da3_vo_profile/trt/layers.json --output output_da3_vo_profile/da3_base_5_trt_fp16.json
+  --exportProfile=/repo/output/da3_vo_profile/trt/profile.json --exportLayerInfo=/repo/output/da3_vo_profile/trt/layers.json
+python benchmark/profile_components.py --model da3_base_5 --trt-profile output/da3_vo_profile/trt/profile.json \
+  --trt-layers output/da3_vo_profile/trt/layers.json --output output/da3_vo_profile/da3_base_5_trt_fp16.json
 
 # charts (then copy the PNGs into this wiki's images/ folder)
-python benchmark/plot_benchmark.py --output-dir output_da3_vo_charts \
-  --latency output_da3_vo_latency/gpu.json output_da3_vo_latency/cpu.json \
+python benchmark/plot_benchmark.py --output-dir output/da3_vo_charts \
+  --latency output/da3_vo_latency/gpu.json output/da3_vo_latency/cpu.json \
   --latency-labels "GPU: GTX 1650 Ti, Triton ONNX Runtime" "CPU only: onnxruntime, 12 threads" \
-  --profiles output_da3_vo_profile/da3_base_5_cpu.json output_da3_vo_profile/da3_base_5_trt_fp16.json \
+  --profiles output/da3_vo_profile/da3_base_5_cpu.json output/da3_vo_profile/da3_base_5_trt_fp16.json \
   --profile-labels "CPU: onnxruntime FP32, i7-10750H" "GPU: TensorRT FP16, GTX 1650 Ti"
 ```

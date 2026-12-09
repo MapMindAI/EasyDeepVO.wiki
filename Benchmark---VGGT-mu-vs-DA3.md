@@ -129,9 +129,39 @@ kernel: even 32 frames run out of memory on 4 GB. Forcing fp16 fixes the memory 
 slower than fp32 on the GTX 1650 Ti (5 frames: 1147 ms fp16 vs 320 ms fp32 forward), with identical accuracy.
 All GPU rows above use fp32. On an Ampere or newer GPU the default bf16 path should be used instead.
 
+## ONNX vs PyTorch
+
+[`vggt_mu/`](https://github.com/MapMindAI/EasyDeepVO/tree/master/vggt_mu) exports the VGGT-μ network (encoder,
+looped trunk, heads; fp32) to one ONNX file with a dynamic frame count and image size, and runs it in onnxruntime.
+The pose solver stays in Python. The same windows through onnxruntime CUDA (GTX 1650 Ti), means over the four
+sequences:
+
+| Window, input | PyTorch ms/frame | onnxruntime ms/frame | ATE % | win rot ° | win t-dir ° | focal err % |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5, full image | 91.7 | 82.1 | 3.238 / 3.237 | 0.430 / 0.430 | 4.435 / 4.434 | 20.81 / 20.81 |
+| 10, full image | 78.0 | 76.1 | 2.959 / 2.961 | 0.467 / 0.467 | 4.227 / 4.226 | 19.24 / 19.24 |
+| 5, crop | 50.7 | 43.9 | 2.974 / 2.974 | 0.271 / 0.272 | 2.680 / 2.679 | 11.66 / 11.66 |
+
+Accuracy columns: PyTorch / ONNX. Network only (one window, solver excluded, one process per backend):
+
+| Window, input | GPU PyTorch ms | GPU onnxruntime ms | CPU PyTorch ms | CPU onnxruntime ms |
+| --- | --- | --- | --- | --- |
+| 5, 256x256 | 321 | 303 | 4197 | 2915 |
+| 5, 256x144 | 171 | 152 | 2561 | 1709 |
+| 10, 256x256 | 635 | 618 | 8103 | 5990 |
+| 10, 256x144 | 372 | 323 | 4939 | 3370 |
+
+- ONNX does not slow VGGT-μ down: 3–15% faster on GPU. On CPU (6 threads) the ratio was 1.0–1.5×; CPU timings on
+  this laptop vary by 20–30% between runs.
+- Outputs agree with PyTorch to about 1e-6 of their magnitude on real images; the trajectories match.
+- These timings used exports with a fixed shape per row; the dynamic-shape `vggt_mu/models/vggtmu.onnx` runs within
+  2% of them.
+- The whole-sequence mode doesn't fit in ONNX: without PyTorch's memory-efficient attention kernel, the global
+  attention over N × 273 tokens needs memory quadratic in N. Keep windows to about 32 frames.
+
 ## Caveats
 
-- VGGT-μ was timed in PyTorch eager; DA3 with onnxruntime CUDA. Neither used TensorRT. A TensorRT FP16 DA3 engine
+- VGGT-μ was timed in PyTorch eager (onnxruntime: [ONNX vs PyTorch](#onnx-vs-pytorch)); DA3 with onnxruntime CUDA. Neither used TensorRT. A TensorRT FP16 DA3 engine
   is about 2.2× faster ([Inference time](Benchmark---DA3-VO-Inference-Time)); the speed ratio on a GPU with tensor
   cores may differ.
 - Different input resolutions: DA3 504x280 (patch 14), VGGT-μ 256 px (patch 16), each model's native setting.
@@ -151,16 +181,20 @@ D=/path/to/EasyGaussianSplatting/data
 SEQ="--colmap-root $D/DJI_20261026125945_0013_D --colmap-root $D/VID_20260902_113042_00_006 \
      --colmap-root $D/VID_20260904_153909 --colmap-root $D/VID_20260904_155849_009 \
      --colmap-prefix front/ --step 2 --max-frames 150"
-OUT=/path/to/EasyDA3/output_da3_vo_benchmark_vggtmu
+OUT=/path/to/EasyDeepVO/output/da3_vo_benchmark_vggtmu
 PYTHONPATH=vggt-mu/src python bench_vggtmu.py --amp fp32 --input native \
   --modes window_2 window_5 window_10 full odometry $SEQ --output-dir $OUT
 PYTHONPATH=vggt-mu/src python bench_vggtmu.py --amp fp32 --input crop --modes window_5 full $SEQ --output-dir $OUT
 PYTHONPATH=vggt-mu/src python bench_vggtmu.py --device cpu --warmup 1 --modes window_5 $SEQ --output-dir $OUT
 
-# DA3 on the same GPU (from the EasyDA3 root, onnxruntime-gpu installed)
+# DA3 on the same GPU (from the EasyDeepVO root, onnxruntime-gpu installed)
 python benchmark/benchmark.py --backend onnxruntime \
   --models da3_small_2 da3_small_5 da3_small_5_448x252 da3_small_10 da3_base_5 $SEQ \
-  --output-dir output_da3_vo_benchmark_gpu
+  --output-dir output/da3_vo_benchmark_gpu
+
+# VGGT-μ through onnxruntime: fixed-shape exports vggtmu_<N>_<W>x<H>.onnx in onnx/
+PYTHONPATH=vggt-mu/src python bench_vggtmu.py --amp fp32 --onnx-dir onnx --input native --modes window_5 window_10 $SEQ --output-dir $OUT
+PYTHONPATH=vggt-mu/src python bench_vggtmu.py --amp fp32 --onnx-dir onnx --input crop --modes window_5 $SEQ --output-dir $OUT
 
 # charts (then copy the PNGs into this wiki's images/ folder)
 python plot_vggtmu.py $SEQ --output-dir $OUT/charts
@@ -170,7 +204,7 @@ python plot_vggtmu.py $SEQ --output-dir $OUT/charts
 <summary><code>bench_vggtmu.py</code></summary>
 
 ```python
-"""Benchmark VGGT-μ on the same COLMAP sequences and metrics as EasyDA3's benchmark/benchmark.py.
+"""Benchmark VGGT-μ on the same COLMAP sequences and metrics as EasyDeepVO's benchmark/benchmark.py.
 
 Modes:
   window_N : same windows as SequentialDA3VO (N frames, overlap 1), chained on the shared frame. VGGT-μ is
@@ -191,7 +225,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-EASY_DA3 = Path("/path/to/EasyDA3")  # EasyDA3 checkout
+EASY_DA3 = Path("/path/to/EasyDeepVO")  # EasyDeepVO checkout
 sys.path.insert(0, str(EASY_DA3))
 
 import cv2  # noqa: E402
@@ -239,6 +273,31 @@ def predict(model, images, device):
     w2c[:, :3, 3] *= float(out["scale"][0])
     c2w = np.linalg.inv(w2c)
     return c2w, out["intrinsics"][0].double().cpu().numpy(), latency_ms
+
+
+class OnnxVGGTMu:
+    """VGGTMu.predict with the network in onnxruntime (export_vggtmu_onnx.py), one session per input shape."""
+
+    def __init__(self, onnx_dir, device):
+        import onnxruntime as ort
+
+        self.ort, self.onnx_dir, self.device, self.sessions = ort, Path(onnx_dir), device, {}
+        self.provider = "CUDAExecutionProvider" if device.type == "cuda" else "CPUExecutionProvider"
+
+    def predict(self, images):
+        from vggtmu.geometry import encoding_to_camera
+        from vggtmu.solver import solve
+
+        n, _, h, w = images.shape
+        if (n, h, w) not in self.sessions:
+            path = self.onnx_dir / f"vggtmu_{n}_{w}x{h}.onnx"
+            self.sessions[(n, h, w)] = self.ort.InferenceSession(str(path), providers=[self.provider])
+        session = self.sessions[(n, h, w)]
+        names = [o.name for o in session.get_outputs()]
+        values = session.run(None, {"images": images[None].cpu().numpy()})
+        out = {k: torch.from_numpy(v).to(self.device) for k, v in zip(names, values)}
+        extrinsics, intrinsics = encoding_to_camera(solve(out, "averaging"), (h, w))
+        return {"extrinsics": extrinsics, "intrinsics": intrinsics, "scale": out["log_scale"].exp()}
 
 
 def window_ids(num_frames, n):
@@ -299,7 +358,8 @@ def main():
         "--amp", choices=["fp16", "bf16", "fp32"], default="fp16",
         help="CUDA autocast dtype. Turing reports bf16 support but SDPA has no bf16 memory-efficient kernel there",
     )
-    parser.add_argument("--output-dir", default=str(EASY_DA3 / "output_da3_vo_benchmark_vggtmu"))
+    parser.add_argument("--onnx-dir", help="Run the network from export_vggtmu_onnx.py files (window modes only)")
+    parser.add_argument("--output-dir", default=str(EASY_DA3 / "output/da3_vo_benchmark_vggtmu"))
     add_sequence_args(parser)
     args = parser.parse_args()
     if args.threads:
@@ -310,7 +370,8 @@ def main():
 
     amp = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}[args.amp]
     vggtmu.model._amp_dtype = lambda: amp
-    model = VGGTMu.from_pretrained().to(device)
+    model = OnnxVGGTMu(args.onnx_dir, device) if args.onnx_dir else VGGTMu.from_pretrained().to(device)
+    backend = "_onnx" if args.onnx_dir else ""
     sequences = load_sequences(args)
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -338,7 +399,7 @@ def main():
                 poses, K, records, lat = run_odometry(model, images, device, not args.no_compile)
 
             lat = np.asarray(lat)
-            name = f"vggtmu_{mode}_{args.input}_{args.device}" + (f"_{args.amp}" if device.type == "cuda" else "")
+            name = f"vggtmu_{mode}_{args.input}_{args.device}" + (f"_{args.amp}" if device.type == "cuda" else "") + backend
             tm = trajectory_metrics(poses, sequence.ref_c2w)
             wm = window_metrics(records, sequence.ref_c2w, pairs="adjacent") if records else None
             focal = focal_error_percent(
@@ -371,7 +432,7 @@ def main():
             )
 
     precision = f"_{args.amp}" if device.type == "cuda" else ""
-    out = out_dir / f"results_{args.input}_{args.device}{precision}_{'_'.join(args.modes)}.json"
+    out = out_dir / f"results_{args.input}_{args.device}{precision}{backend}_{'_'.join(args.modes)}.json"
     out.write_text(json.dumps({"args": vars(args), "results": rows}, indent=2))
     print("wrote", out)
 
@@ -386,7 +447,7 @@ if __name__ == "__main__":
 <summary><code>plot_vggtmu.py</code></summary>
 
 ```python
-"""Charts for the VGGT-μ vs DA3 wiki page (static PNGs, same style as EasyDA3's benchmark/plot_benchmark.py).
+"""Charts for the VGGT-μ vs DA3 wiki page (static PNGs, same style as EasyDeepVO's benchmark/plot_benchmark.py).
 
 Writes to --output-dir:
   vggtmu_vs_da3_accuracy.png    one panel per metric: bar = mean over sequences, dots = each sequence
@@ -405,15 +466,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-EASY_DA3 = Path("/path/to/EasyDA3")  # EasyDA3 checkout
+EASY_DA3 = Path("/path/to/EasyDeepVO")  # EasyDeepVO checkout
 sys.path.insert(0, str(EASY_DA3))
 from da3_vo.evaluation.metrics import align_trajectory  # noqa: E402
 from da3_vo.scripts.cli_common import add_sequence_args, load_sequences  # noqa: E402
 
 DA3, VGGT, AQUA = "#257de0", "#f47230", "#00b894"
 TEXT, TEXT_2, GRID = "#191919", "#666666", "#e6e6e6"
-DA3_JSON = EASY_DA3 / "output_da3_vo_benchmark_gpu/results.json"
-VGGT_DIR = EASY_DA3 / "output_da3_vo_benchmark_vggtmu"
+DA3_JSON = EASY_DA3 / "output/da3_vo_benchmark_gpu/results.json"
+VGGT_DIR = EASY_DA3 / "output/da3_vo_benchmark_vggtmu"
 
 # (result model name, display label, family colour); top to bottom
 MODELS = [
@@ -610,7 +671,7 @@ def plot_trajectories(rows, sequences, out):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output-dir", default=str(EASY_DA3 / "output_da3_vo_benchmark_vggtmu/charts"))
+    parser.add_argument("--output-dir", default=str(EASY_DA3 / "output/da3_vo_benchmark_vggtmu/charts"))
     add_sequence_args(parser)
     args = parser.parse_args()
     out = Path(args.output_dir)

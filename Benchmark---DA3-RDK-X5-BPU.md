@@ -1,8 +1,8 @@
 # Benchmark - DA3 on the RDK X5 BPU
 
 Inference time and pose accuracy of `da3_small_5` compiled for the BPU of a D-Robotics RDK X5 (Bayes-e,
-10 TOPS int8, 8 GB). Code: [`rdk/`](https://github.com/MapMindAI/EasyDA3/tree/master/rdk) and the `rdk_bpu` backend in
-`da3_vo`, [PR #6](https://github.com/MapMindAI/EasyDA3/pull/6). Run date 2026-12-04.
+10 TOPS int8, 8 GB). Code: [`rdk/`](https://github.com/MapMindAI/EasyDeepVO/tree/master/rdk) and the `rdk_bpu` backend in
+`da3_vo`, [PR #6](https://github.com/MapMindAI/EasyDeepVO/pull/6). Run date 2026-12-04.
 
 ## Summary
 
@@ -92,7 +92,7 @@ int16 and the second MatMul cost 26% latency over all-int8.
 
 ## Speed experiments (not adopted)
 
-Follow-up attention rewrites ([PR #7](https://github.com/MapMindAI/EasyDA3/pull/7)), run date 2026-12-08. None gave a
+Follow-up attention rewrites ([PR #7](https://github.com/MapMindAI/EasyDeepVO/pull/7)), run date 2026-12-08. None gave a
 worthwhile speedup at equal accuracy; the deployed model is unchanged.
 
 ### Full model
@@ -140,7 +140,7 @@ below.
 
 `da3_small_5` re-exported at 448×252 instead of 504×280 (`da3_vo/scripts/export_onnx.py`, same weights and recipe;
 20% fewer tokens), then built with the same ONNX rewrites, int16 nodes, calibration settings and O3 compile. Run date
-2026-12-09 ([PR #7 comment](https://github.com/MapMindAI/EasyDA3/pull/7#issuecomment-7538035345)).
+2026-12-09 ([PR #7 comment](https://github.com/MapMindAI/EasyDeepVO/pull/7#issuecomment-7538035345)).
 
 ### Speed
 
@@ -202,6 +202,6 @@ keep 504×280 where depth or intrinsics are used.
 
 ## Build
 
-[`rdk/README.md`](https://github.com/MapMindAI/EasyDA3/blob/master/rdk/README.md) has the steps. On a 12-core
+[`rdk/README.md`](https://github.com/MapMindAI/EasyDeepVO/blob/master/rdk/README.md) has the steps. On a 12-core
 host: calibration (40 windows, `max` asymmetric) ~8 min, O3 compile ~4.5 h. hbdk's compile cache is
 `bayes`-only, so every build pays the full compile.

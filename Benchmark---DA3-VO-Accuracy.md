@@ -1,7 +1,7 @@
 # Benchmark - DA3 VO Accuracy
 
 Which DA3 ONNX export should `da3_vo` use? All five exports in [`third_party/EasyTensorRT`](https://github.com/MapMindAI/EasyTensorRT) were run through
-`SequentialDA3VO` on four sequences with COLMAP poses as ground truth (run date 2026-12-03). Code: [`da3_vo/`](https://github.com/MapMindAI/EasyDA3/tree/master/da3_vo) and [`benchmark/`](https://github.com/MapMindAI/EasyDA3/tree/master/benchmark), added in [PR #5](https://github.com/MapMindAI/EasyDA3/pull/5).
+`SequentialDA3VO` on four sequences with COLMAP poses as ground truth (run date 2026-12-03). Code: [`da3_vo/`](https://github.com/MapMindAI/EasyDeepVO/tree/master/da3_vo) and [`benchmark/`](https://github.com/MapMindAI/EasyDeepVO/tree/master/benchmark), added in [PR #5](https://github.com/MapMindAI/EasyDeepVO/pull/5).
 
 This page covers pose accuracy. Speed (GPU vs CPU) and where the time goes inside `da3_base_5` are on
 [Inference time](Benchmark---DA3-VO-Inference-Time).
@@ -31,7 +31,7 @@ give no accuracy gain.
 | | |
 | --- | --- |
 | Hardware | GTX 1650 Ti (4 GB), 12 CPU threads |
-| Backend | Triton 2.58 ONNX Runtime backend on GPU ([`da3_vo/triton/run_triton_server.sh`](https://github.com/MapMindAI/EasyDA3/blob/master/da3_vo/triton/run_triton_server.sh)). `da3_base_10` used CPU onnxruntime 1.26 because GPU ran out of memory, so **its latency is CPU time and not comparable** |
+| Backend | Triton 2.58 ONNX Runtime backend on GPU ([`da3_vo/triton/run_triton_server.sh`](https://github.com/MapMindAI/EasyDeepVO/blob/master/da3_vo/triton/run_triton_server.sh)). `da3_base_10` used CPU onnxruntime 1.26 because GPU ran out of memory, so **its latency is CPU time and not comparable** |
 | Model input | 504x280. Each 1000x1000 90° FOV image is center-cropped to 1000x556, then resized |
 | VO | `SequentialDA3VO`, window overlap 1 (stride N−1); scale from the median depth ratio on the shared frame |
 | Ground truth | COLMAP `sparse/0` poses of the `front/` camera of each 360° rig session |
@@ -149,11 +149,11 @@ SEQ="--colmap-root $D/VID_20260904_155849_009 --colmap-root $D/VID_20260904_1539
      --colmap-root $D/VID_20260902_113042_00_006 --colmap-root $D/DJI_20261026125945_0013_D \
      --colmap-prefix front/ --step 2 --max-frames 150 --overlap 1"
 python benchmark/benchmark.py --models da3_small_2 da3_small_5 da3_small_10 da3_base_5 \
-  --backend triton --triton-url localhost:8101 $SEQ --output-dir output_da3_vo_benchmark
+  --backend triton --triton-url localhost:8101 $SEQ --output-dir output/da3_vo_benchmark
 python benchmark/benchmark.py --models da3_base_10 --backend onnxruntime $SEQ \
-  --warmup 1 --output-dir output_da3_vo_benchmark_base10_cpu   # 4 GB GPU: CPU only
+  --warmup 1 --output-dir output/da3_vo_benchmark_base10_cpu   # 4 GB GPU: CPU only
 
 # chart (then copy the PNG into this wiki's images/ folder)
-python benchmark/plot_benchmark.py --output-dir output_da3_vo_charts \
-  --results output_da3_vo_benchmark/results.json output_da3_vo_benchmark_base10_cpu/results.json
+python benchmark/plot_benchmark.py --output-dir output/da3_vo_charts \
+  --results output/da3_vo_benchmark/results.json output/da3_vo_benchmark_base10_cpu/results.json
 ```
