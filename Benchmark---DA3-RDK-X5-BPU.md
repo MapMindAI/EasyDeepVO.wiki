@@ -10,6 +10,8 @@ Inference time and pose accuracy of `da3_small_5` compiled for the BPU of a D-Ro
 - **Accuracy:** VO accuracy close to FP32 (ATE 2.2–6.3% vs 1.9–6.2%). It took three fixes: run inference through
   libdnn (hobot_dnn's Python API corrupts float32 inputs), int16 for the sensitive nodes, and splitting the
   attention probabilities so the int8-only MatMul keeps them.
+- **448×252 input** ([below](#input-resolution-448252)): −30% (3.1 s per call, 0.78 s per VO frame), same pose
+  accuracy, depth AbsRel +7%.
 
 ## Speed
 
@@ -131,8 +133,72 @@ output vs float. Used to pick candidates; only the fused split was built as a fu
 | fused split + per-head QKV + bandwidth | 635 ms | 0.085 | not built |
 
 The block-level −10% of the fused split shrank to −1.4% in the full model: O3 already compiles the current split
-better than O2, and the local-attention blocks got slower. Larger gains need a DA3 re-export: a 448×252 input cuts
-tokens by 20%, 3-frame windows cut global attention ~2.8×.
+better than O2, and the local-attention blocks got slower. Larger gains need a DA3 re-export: see the 448×252 input
+below.
+
+## Input resolution: 448×252
+
+`da3_small_5` re-exported at 448×252 instead of 504×280 (`da3_vo/scripts/export_onnx.py`, same weights and recipe;
+20% fewer tokens), then built with the same ONNX rewrites, int16 nodes, calibration settings and O3 compile. Run date
+2026-12-09 ([PR #7 comment](https://github.com/MapMindAI/EasyDA3/pull/7#issuecomment-7538035345)).
+
+### Speed
+
+| | 504×280 | 448×252 | change |
+| --- | --- | --- | --- |
+| `hrt_model_exec perf`, 30 runs | 4,438 ms | 3,104 ms | −30% |
+| Python call, 30 runs after 3 warm-up: mean ± std | 4,460 ± 18 ms | 3,119 ± 18 ms | −30% |
+| Python call: median / P90 | 4,456 / 4,482 ms | 3,120 / 3,140 ms | |
+| per VO frame (overlap 1) | 1,115 ms | 780 ms | −30% |
+| compiler estimate | 4,168 ms | 2,923 ms | −30% |
+| compiler DDR traffic per call | 17.7 GB | 12.3 GB | −30% |
+| BPU DDR read / write, median of 1 s samples (`hrut_ddr`) | 2.53 / 1.52 GB/s | 2.54 / 1.55 GB/s | |
+| VO run on 4 sequences: wall time, max RSS, CPU cores busy | 520 s, 879 MB, 0.24 | 379 s, 674 MB, 0.30 | |
+| max SoC temperature | 49.8 °C | 49.2 °C | |
+
+Latency drops more than the token count and tracks DDR traffic: both sizes move ~4 GB/s, so the model is bound by
+memory traffic, and cutting that traffic is what speeds it up. The sysfs BPU `ratio` read 10–24% during back-to-back
+`perf` runs and is not used.
+
+### Accuracy
+
+504×280 → 448×252, same 4 sequences and settings as above. Depth is AbsRel / RMSE / δ1 at the COLMAP sparse points
+after a per-frame median scale; focal error is |f − f_COLMAP| / f_COLMAP.
+
+FP32 ONNX in onnxruntime on the host:
+
+| sequence | rot | t-dir | ATE % | AbsRel | δ1 | focal err % |
+| --- | --- | --- | --- | --- | --- | --- |
+| DJI_20261026125945_0013_D | 0.28 → 0.31 | 3.83 → 4.25 | 6.05 → 4.02 | .213 → .224 | .711 → .704 | 17.0 → 21.6 |
+| VID_20260902_113042_00_006 | 0.71 → 0.59 | 2.34 → 2.61 | 1.77 → 1.36 | .139 → .142 | .822 → .815 | 2.8 → 2.8 |
+| VID_20260904_153909 | 0.71 → 0.68 | 10.54 → 11.63 | 5.90 → 6.12 | .237 → .246 | .670 → .663 | 61.1 → 65.7 |
+| VID_20260904_155849_009 | 1.86 → 2.30 | 8.59 → 9.14 | 5.21 → 5.09 | .290 → .302 | .566 → .548 | 75.2 → 85.8 |
+| **mean** | 0.89 → 0.97 | 6.33 → 6.91 | 4.73 → 4.15 | .220 → .229 | .692 → .683 | |
+
+BPU on the board:
+
+| sequence | rot | t-dir | ATE % | RPE rot | AbsRel | RMSE | δ1 | focal err % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DJI_20261026125945_0013_D | 0.54 → 0.71 | 6.54 → 5.87 | 2.63 → 1.85 | 0.64 → 0.72 | .243 → .261 | 97.3 → 100.7 | .653 → .636 | 18.8 → 22.8 |
+| VID_20260902_113042_00_006 | 1.72 → 1.13 | 4.07 → 3.96 | 2.16 → 2.30 | 2.72 → 2.01 | .147 → .163 | 6.12 → 6.22 | .798 → .756 | 3.0 → 4.2 |
+| VID_20260904_153909 | 1.44 → 1.59 | 11.35 → 12.50 | 6.29 → 6.49 | 1.77 → 1.90 | .271 → .288 | 6.63 → 6.77 | .586 → .564 | 64.7 → 72.3 |
+| VID_20260904_155849_009 | 3.06 → 2.77 | 9.20 → 9.98 | 5.68 → 5.68 | 3.86 → 3.84 | .316 → .334 | 11.72 → 11.94 | .513 → .484 | 79.1 → 86.9 |
+| **mean** | 1.69 → 1.55 | 7.79 → 8.08 | 4.19 → 4.08 | 2.25 → 2.12 | .244 → .262 | | .638 → .610 | 41.4 → 46.5 |
+
+- **Pose:** FP32 is 9% worse in rot and t-dir; on the BPU the change is within quantization noise (better on some
+  sequences, worse on others).
+- **Depth and focal:** worse on every sequence, FP32 and BPU. Quantization also costs more at 448×252 (AbsRel +14%
+  from FP32 to BPU vs +11% at 504×280).
+- The focal errors of 60–90% on the last two sequences are DA3's own (750–977 px predicted vs 500 px), not a
+  quantization effect.
+
+Notes:
+- 448×252 has aspect 1.778 instead of 1.8, so the center crop keeps 1.2% more height; intrinsics map back exactly.
+- Calibration: the 504×280 calibration tensors resized to 448×252 (the source images are no longer available).
+- `da3_vo` feeds RGB in [0, 1] without the ImageNet mean/std normalization of official DA3, at both sizes.
+
+**Recommendation:** use 448×252 when VO pose is what matters (−30% latency, no measurable pose loss on the BPU);
+keep 504×280 where depth or intrinsics are used.
 
 ## Build
 
