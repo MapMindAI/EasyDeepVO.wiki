@@ -24,6 +24,12 @@ frames and metric code as [DA3 VO Accuracy](Benchmark---DA3-VO-Accuracy) (run da
 - **No depth**: VGGT-μ cannot replace DA3 in `da3_mvs` or for depth-ratio window chaining. In `da3_vo` it could
   supply poses and intrinsics while DA3 (or another model) supplies depth.
 
+![Inference time per frame vs ATE and vs rotation error, DA3 and VGGT-μ on a GTX 1650 Ti](images/vggtmu_vs_da3_speed.png)
+
+Every VGGT-μ configuration is faster than every DA3 one. On adjacent-frame rotation every VGGT-μ configuration except
+the whole-sequence full-image run is also more accurate than DA3 base; on ATE only the whole-sequence runs clearly
+beat it.
+
 ## Setup
 
 | | |
@@ -49,6 +55,8 @@ rotation / translation-direction errors inside each call (the model-quality metr
 alignment, **focal err** is |f − f_ref| / f_ref. All are averages over the four sequences.
 
 ## Results
+
+![Pose and focal errors per configuration: bar = mean over 4 sequences, dots = each sequence](images/vggtmu_vs_da3_accuracy.png)
 
 | hardware | model | frames / call | ms / call | ms / frame | ATE % | RPE rot ° | win rot ° | win t-dir ° | focal err % | depth AbsRel | GPU memory |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -85,6 +93,12 @@ ATE % per sequence:
 | VGGT-μ whole sequence, full | 0.84 | 2.77 | 0.10 | 0.93 |
 | VGGT-μ whole sequence, crop | 0.63 | 3.61 | 0.17 | 0.94 |
 | VGGT-μ Odometry, full | 4.20 | 5.36 | 0.30 | 0.96 |
+
+![Sim(3)-aligned trajectories per sequence: COLMAP reference, DA3 base, VGGT-μ 5-frame windows on the DA3 crop, VGGT-μ whole sequence](images/vggtmu_vs_da3_trajectories.png)
+
+The windowed runs (DA3 and VGGT-μ alike) drift through scale errors at window hand-offs, most visibly on
+`VID_20260904_155849_009`. The whole-sequence pass has no hand-offs and follows the reference closely there, but is
+locally jagged on `VID_20260904_153909`, where its translation-direction error is also high (13°).
 
 Adjacent-frame rotation / translation-direction error (°) per sequence:
 
@@ -147,6 +161,9 @@ PYTHONPATH=vggt-mu/src python bench_vggtmu.py --device cpu --warmup 1 --modes wi
 python benchmark/benchmark.py --backend onnxruntime \
   --models da3_small_2 da3_small_5 da3_small_5_448x252 da3_small_10 da3_base_5 $SEQ \
   --output-dir output_da3_vo_benchmark_gpu
+
+# charts (then copy the PNGs into this wiki's images/ folder)
+python plot_vggtmu.py $SEQ --output-dir $OUT/charts
 ```
 
 <details>
@@ -356,6 +373,252 @@ def main():
     precision = f"_{args.amp}" if device.type == "cuda" else ""
     out = out_dir / f"results_{args.input}_{args.device}{precision}_{'_'.join(args.modes)}.json"
     out.write_text(json.dumps({"args": vars(args), "results": rows}, indent=2))
+    print("wrote", out)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+</details>
+
+<details>
+<summary><code>plot_vggtmu.py</code></summary>
+
+```python
+"""Charts for the VGGT-μ vs DA3 wiki page (static PNGs, same style as EasyDA3's benchmark/plot_benchmark.py).
+
+Writes to --output-dir:
+  vggtmu_vs_da3_accuracy.png    one panel per metric: bar = mean over sequences, dots = each sequence
+  vggtmu_vs_da3_speed.png       ms/frame vs ATE and vs rotation error (two panels, own y axes)
+  vggtmu_vs_da3_trajectories.png  Sim(3)-aligned trajectories per sequence, top view
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+EASY_DA3 = Path("/path/to/EasyDA3")  # EasyDA3 checkout
+sys.path.insert(0, str(EASY_DA3))
+from da3_vo.evaluation.metrics import align_trajectory  # noqa: E402
+from da3_vo.scripts.cli_common import add_sequence_args, load_sequences  # noqa: E402
+
+DA3, VGGT, AQUA = "#257de0", "#f47230", "#00b894"
+TEXT, TEXT_2, GRID = "#191919", "#666666", "#e6e6e6"
+DA3_JSON = EASY_DA3 / "output_da3_vo_benchmark_gpu/results.json"
+VGGT_DIR = EASY_DA3 / "output_da3_vo_benchmark_vggtmu"
+
+# (result model name, display label, family colour); top to bottom
+MODELS = [
+    ("da3_small_5", "DA3 small, 5-frame windows", DA3),
+    ("da3_small_10", "DA3 small, 10-frame windows", DA3),
+    ("da3_base_5", "DA3 base, 5-frame windows", DA3),
+    ("vggtmu_window_5_native_cuda_fp32", "VGGT-μ, 5-frame windows, full image", VGGT),
+    ("vggtmu_window_5_crop_cuda_fp32", "VGGT-μ, 5-frame windows, DA3 crop", VGGT),
+    ("vggtmu_window_10_native_cuda_fp32", "VGGT-μ, 10-frame windows, full image", VGGT),
+    ("vggtmu_full_native_cuda_fp32", "VGGT-μ, whole sequence, full image", VGGT),
+    ("vggtmu_full_crop_cuda_fp32", "VGGT-μ, whole sequence, DA3 crop", VGGT),
+    ("vggtmu_odometry_native_cuda_fp32", "VGGT-μ Odometry, full image", VGGT),
+]
+PANELS = [
+    (("window", "rot_err_median_deg"), "Adjacent-frame rotation error", "degrees (lower is better)", "{:.2f}°"),
+    (("window", "trans_dir_err_median_deg"), "Adjacent-frame translation-direction error", "degrees (lower is better)", "{:.1f}°"),
+    (("trajectory", "ate_rmse_percent"), "Trajectory error (ATE)", "% of path length (lower is better)", "{:.1f}%"),
+    (("focal_err_percent",), "Focal length error", "% (lower is better)", "{:.0f}%"),
+]
+TRAJECTORIES = [  # (model, label, short label, colour)
+    ("da3_base_5", "DA3 base, 5-frame windows", "DA3 base 5", DA3),
+    ("vggtmu_window_5_crop_cuda_fp32", "VGGT-μ, 5-frame windows, DA3 crop", "VGGT-μ 5, crop", VGGT),
+    ("vggtmu_full_native_cuda_fp32", "VGGT-μ, whole sequence, full image", "VGGT-μ whole sequence", AQUA),
+]
+
+
+def style(ax, grid_axis="x"):
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color(GRID)
+    ax.tick_params(colors=TEXT_2, length=0, labelsize=9)
+    (ax.xaxis if grid_axis == "x" else ax.yaxis).grid(True, color=GRID, linewidth=0.8)
+    if grid_axis == "both":
+        ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def value(row, keys):
+    for key in keys:
+        row = (row or {}).get(key)
+    return row
+
+
+def load_rows():
+    rows = json.loads(DA3_JSON.read_text())["results"]
+    for path in sorted(VGGT_DIR.glob("results_*.json")):
+        rows += json.loads(path.read_text())["results"]
+    return [r for r in rows if "error" not in r]
+
+
+def family_legend(fig, y):
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (DA3, VGGT)]
+    fig.legend(handles, ["DA3 (onnxruntime CUDA)", "VGGT-μ (PyTorch)"], loc="lower right", bbox_to_anchor=(0.99, y),
+               ncol=2, frameon=False, fontsize=9, labelcolor=TEXT)
+
+
+def plot_accuracy(rows, out):
+    fig, axes = plt.subplots(1, len(PANELS), figsize=(17, 5.2), sharey=True)
+    y = np.arange(len(MODELS))[::-1]
+    for ax, (keys, title, unit, fmt) in zip(axes, PANELS):
+        style(ax)
+        means, xmax = {}, 0.0
+        for (model, _, _), yi in zip(MODELS, y):
+            values = [value(r, keys) for r in rows if r["model"] == model]
+            values = [v for v in values if v is not None]
+            if values:
+                means[model] = (yi, float(np.mean(values)), values)
+                xmax = max(xmax, max(values))
+        xmax *= 1.18
+        for (model, _, colour), yi in zip(MODELS, y):
+            if model not in means:
+                ax.text(xmax * 0.01, yi, "not reported", va="center", fontsize=8.5, color=TEXT_2)
+                continue
+            _, mean, values = means[model]
+            ax.barh(yi, mean, height=0.6, color=colour, zorder=2)
+            ax.scatter(values, [yi] * len(values), s=14, color="white", edgecolor=TEXT_2, linewidth=0.8, zorder=3)
+            ax.text(xmax * 0.995, yi, fmt.format(mean), va="center", ha="right", fontsize=9, color=TEXT)
+        ax.set_xlim(0, xmax)
+        ax.set_title(title, fontsize=10.5, color=TEXT, loc="left", pad=8)
+        ax.set_xlabel(unit, fontsize=9, color=TEXT_2)
+    axes[0].set_yticks(y)
+    axes[0].set_yticklabels([label for _, label, _ in MODELS], fontsize=10, color=TEXT)
+    fig.text(0.01, 0.015, "GTX 1650 Ti, fp32. Bar = mean over 4 sequences; dots = individual sequences. "
+             "Right-hand numbers = bar values. VGGT-μ Odometry reports poses only.", fontsize=9, color=TEXT_2)
+    family_legend(fig, 0.0)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(out, dpi=150, facecolor="white")
+    plt.close(fig)
+
+
+SPEED_LABEL_OFFSETS = {  # (panel, model) -> (dx, dy) in points, against label collisions
+    (0, "vggtmu_window_5_crop_cuda_fp32"): (7, -16),
+    (0, "vggtmu_window_10_native_cuda_fp32"): (7, 7),
+    (0, "da3_base_5"): (-8, -3),
+    (1, "vggtmu_window_10_native_cuda_fp32"): (7, 6),
+    (1, "vggtmu_window_5_native_cuda_fp32"): (7, -7),
+    (1, "vggtmu_full_crop_cuda_fp32"): (-8, -3),
+    (1, "da3_base_5"): (-8, -3),
+}
+
+
+SHORT_LABELS = {
+    "da3_small_5": "DA3 small 5",
+    "da3_small_10": "DA3 small 10",
+    "da3_base_5": "DA3 base 5",
+    "vggtmu_window_5_native_cuda_fp32": "VGGT-μ 5, full",
+    "vggtmu_window_5_crop_cuda_fp32": "VGGT-μ 5, crop",
+    "vggtmu_window_10_native_cuda_fp32": "VGGT-μ 10, full",
+    "vggtmu_full_native_cuda_fp32": "VGGT-μ whole sequence, full",
+    "vggtmu_full_crop_cuda_fp32": "VGGT-μ whole sequence, crop",
+    "vggtmu_odometry_native_cuda_fp32": "VGGT-μ Odometry, full",
+}
+
+
+def plot_speed(rows, out):
+    panels = [(("trajectory", "ate_rmse_percent"), "Trajectory error (ATE), % of path length"),
+              (("window", "rot_err_median_deg"), "Adjacent-frame rotation error, degrees")]
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.4))
+    for panel, (ax, (keys, title)) in enumerate(zip(axes, panels)):
+        style(ax, "both")
+        ax.spines["left"].set_visible(True)
+        ax.spines["left"].set_color(GRID)
+        for model, label, colour in MODELS:
+            rs = [r for r in rows if r["model"] == model]
+            acc = [value(r, keys) for r in rs]
+            if not rs or None in acc:
+                continue
+            x, yv = np.mean([r["infer_ms_per_frame"] for r in rs]), np.mean(acc)
+            ax.scatter(x, yv, s=70, color=colour, edgecolor="white", linewidth=2, zorder=3)
+            dx, dy = SPEED_LABEL_OFFSETS.get((panel, model), (7, -3))
+            ax.annotate(SHORT_LABELS[model], (x, yv), xytext=(dx, dy),
+                        textcoords="offset points", fontsize=8.5, color=TEXT, ha="left" if dx >= 0 else "right")
+        ax.set_xscale("log")
+        ax.set_xlim(35, 1100)
+        ax.set_xticks([50, 100, 200, 500, 1000])
+        ax.set_xticklabels(["50", "100", "200", "500", "1000"])
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("inference ms per frame, log scale (lower is better)", fontsize=9, color=TEXT_2)
+        ax.set_title(title + " (lower is better)", fontsize=10.5, color=TEXT, loc="left", pad=8)
+    fig.text(0.01, 0.012, "GTX 1650 Ti, fp32, mean over 4 sequences. Better = towards the lower left.\n5 / 10 = frames per "
+             "window; full = whole 1000x1000 image, crop = the DA3 504x280 crop.", fontsize=9, color=TEXT_2)
+    family_legend(fig, 0.0)
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.savefig(out, dpi=150, facecolor="white")
+    plt.close(fig)
+
+
+def read_tum(path):
+    poses = {}
+    for line in Path(path).read_text().splitlines():
+        v = line.split()
+        x, y, z, w = map(float, v[4:8])
+        R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        pose = np.eye(4)
+        pose[:3, :3], pose[:3, 3] = R, list(map(float, v[1:4]))
+        poses[int(v[0])] = pose
+    return poses
+
+
+def plot_trajectories(rows, sequences, out):
+    ate = {(r["model"], r["sequence"]): value(r, ("trajectory", "ate_rmse_percent")) for r in rows}
+    fig, axes = plt.subplots(2, 2, figsize=(13, 11))
+    for ax, sequence in zip(axes.flat, sequences):
+        ref = np.stack([sequence.ref_c2w[i][:3, 3] for i in sorted(sequence.ref_c2w)])
+        centre = ref.mean(0)
+        basis = np.linalg.svd(ref - centre)[2][:2]  # top view: the two main directions of motion
+        project = lambda points: (points - centre) @ basis.T  # noqa: E731
+        p = project(ref)
+        ax.plot(p[:, 0], p[:, 1], color=TEXT_2, linewidth=2, linestyle=(0, (4, 3)), label="COLMAP reference", zorder=2)
+        ax.scatter(*p[0], s=60, color=TEXT, zorder=5, marker="o")
+        for model, label, _, colour in TRAJECTORIES:
+            directory = DA3_JSON.parent if model.startswith("da3") else VGGT_DIR
+            aligned = align_trajectory(read_tum(directory / sequence.name / f"{model}.txt"), sequence.ref_c2w)
+            q = project(np.stack([aligned[i][:3, 3] for i in sorted(aligned)]))
+            ax.plot(q[:, 0], q[:, 1], color=colour, linewidth=2, zorder=3, label=label)
+        ax.set_aspect("equal", adjustable="datalim")
+        for side in ("top", "right", "left", "bottom"):
+            ax.spines[side].set_visible(False)
+        ax.set_xticks([]), ax.set_yticks([])
+        ax.set_title(sequence.name.removesuffix("_front"), fontsize=10.5, color=TEXT, loc="left", pad=20)
+        ax.text(0, 1.01, "ATE  " + "  ·  ".join(f"{short} {ate[(model, sequence.name)]:.1f}%"
+                                               for model, _, short, _ in TRAJECTORIES),
+                transform=ax.transAxes, fontsize=9, color=TEXT_2)
+    fig.text(0.01, 0.01, "Top view (the two main directions of the reference motion), each estimate Sim(3)-aligned "
+             "to COLMAP. Black dot = first frame. GTX 1650 Ti, fp32.", fontsize=9, color=TEXT_2)
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, fontsize=9.5, labelcolor=TEXT)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.965))
+    fig.savefig(out, dpi=130, facecolor="white")
+    plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", default=str(EASY_DA3 / "output_da3_vo_benchmark_vggtmu/charts"))
+    add_sequence_args(parser)
+    args = parser.parse_args()
+    out = Path(args.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    rows = load_rows()
+    plot_accuracy(rows, out / "vggtmu_vs_da3_accuracy.png")
+    plot_speed(rows, out / "vggtmu_vs_da3_speed.png")
+    plot_trajectories(rows, load_sequences(args), out / "vggtmu_vs_da3_trajectories.png")
     print("wrote", out)
 
 
