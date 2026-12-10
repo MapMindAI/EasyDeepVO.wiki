@@ -19,7 +19,10 @@ The reference poses are:
 
 ## Summary
 
-- **VGGT-μ places more queries roughly right than the localizer: 22% vs 14% within 1 m / 10°.** It does so on 3 of
+- **Giving VGGT-μ the map images' poses and focal lengths helps on every pair** (224×256): 28.0% within 1 m / 10°
+  instead of 22.2%, and 16.1% within 0.25 m / 2°, ahead of the localizer's 13.0%. See
+  [With map poses and focal lengths](#with-map-poses-and-focal-lengths).
+- **On images only, VGGT-μ places more queries roughly right than the localizer: 22% vs 14% within 1 m / 10°.** It does so on 3 of
   the 4 pairs, mostly on frames where the localizer fails. At 0.25 m / 2° the localizer is still ahead: 13.0% vs
   11.0% for VGGT-μ at its best input size.
 - **When the localizer succeeds, it is far more precise.** Its median error there is 2–13 cm, against 9–70 cm for
@@ -30,7 +33,33 @@ The reference poses are:
   the width, is worst (18.3% within 1 m / 10°). 224×256 is best overall at about 0.47 s per query. 272×320 keeps
   the full frame unchanged and is about as good, but takes about 0.79 s.
 
-## All queries
+## With map poses and focal lengths
+
+vggt-mu can also take known poses and focal lengths as input (`--conditioning poses+focals`). The map images' poses
+(metric, recentred on their mean camera centre) and the focal lengths of all images go into the model, map images
+first and the query last; the query's pose is never given. VGGT-μ then returns the query pose in the map frame
+directly, with no alignment. Same data, 224×256:
+
+| | Localizer | VGGT-μ, images only | VGGT-μ, poses + focal lengths |
+| --- | ---: | ---: | ---: |
+| All queries < 0.25 m, 2° | 13.0% | 11.0% | **16.1%** |
+| All queries < 0.5 m, 5° | 14.0% | 16.4% | **22.7%** |
+| All queries < 1 m, 10° | 14.2% | 22.2% | **28.0%** |
+| Median rotation error | – | 10.6° | **4.7°** |
+| Office lap 2, < 1 m, 10° | 4.1% | 22.1% | **31.9%** |
+| Office lap 3, < 1 m, 10° | 1.3% | 15.9% | **22.9%** |
+| Office lap 5, < 1 m, 10° | **79.0%** | 63.9% | 75.9% |
+| Garden night, < 1 m, 10° | 6.6% | 13.9% | **15.9%** |
+| Office lap 5, median error where the localizer succeeds | **0.022 m / 0.18°** | 0.090 m / 0.38° | 0.045 m / 0.22° |
+| Frames the localizer failed on, fixed (< 1 m, 10°, of 2033) | – | 297 | **401** |
+
+- The poses and focal lengths halve the error where VGGT-μ already works and fix more of the localizer's failures.
+  They cost no time per query.
+- They do not fix the garden: a night query against a day map, where retrieval and image matching both fail.
+- The benchmark also writes, per query, the network's relative poses with confidences and covariances in the map
+  frame (JSON), for fusion with other pose sources.
+
+## All queries (images only)
 
 Recall within each threshold, VGGT-μ with the fitted scale, by model input size:
 
@@ -45,7 +74,7 @@ Recall within each threshold, VGGT-μ with the fitted scale, by model input size
 The time is one onnxruntime call on the query plus its 2–8 map images (N = 3–9), median over the queries. The pose
 alignment and image loading are not included.
 
-## Per pair
+## Per pair (images only)
 
 Recall within 1 m / 10°:
 
@@ -76,4 +105,13 @@ for size in "144 256" "224 256" "272 320"; do
 done
 ```
 
-Each run writes a CSV per pair (per-query errors, fitted scale, inference time) and `summary.md` / `summary.json`.
+With the map poses and focal lengths:
+
+```bash
+python vggt_mu/benchmark_localization.py --data-root /path/to/localization_data --width 224 --height 256 \
+  --conditioning poses+focals --output-dir output/vggt_mu_localization/224x256_poses_focals
+```
+
+Each run writes a CSV per pair (per-query errors and the VGGT-μ pose, inference time), a JSON per query (the network
+outputs for fusion) and `summary.md` / `summary.json`. The images-only runs above were made with an earlier version
+that called the method `vggt_scaled`.
