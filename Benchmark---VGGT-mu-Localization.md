@@ -40,6 +40,8 @@ vggt-mu can also take known poses and focal lengths as input (`--conditioning po
 first and the query last; the query's pose is never given. VGGT-μ then returns the query pose in the map frame
 directly, with no alignment. Same data, 224×256:
 
+![Localization recall per pair: localizer, VGGT-μ on images only, VGGT-μ with map poses and focal lengths](images/vggtmu_localization_conditioning.png)
+
 | | Localizer | VGGT-μ, images only | VGGT-μ, poses + focal lengths |
 | --- | ---: | ---: | ---: |
 | All queries < 0.25 m, 2° | 13.0% | 11.0% | **16.1%** |
