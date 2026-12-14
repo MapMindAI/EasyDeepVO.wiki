@@ -4,6 +4,19 @@ How fast [VGGT-μ](https://github.com/davnords/vggt-mu) runs on the RK3588 NPU, 
 localization against a map, and what the fp16 fixes, graph rewrites, splitting the model and int8 quantization did to
 time and accuracy. Code: `vggt_rk3588/`; step-by-step log: `docs/vggt_rk3588_progress.md`.
 
+## Contents
+
+- [Summary](#summary)
+- [Setup](#setup)
+- [Pipeline](#pipeline)
+- [VO: inference time](#vo-inference-time): [one model](#one-model), [split models](#split-models), [streaming, per window](#streaming-per-window)
+- [Localization: inference time](#localization-inference-time)
+- [Localization with a reusable map cache](#localization-with-a-reusable-map-cache): [time](#time), [accuracy](#accuracy)
+- [Where the time goes](#where-the-time-goes)
+- [Accuracy](#accuracy-1): [VO](#vo), [localization](#localization)
+- [Changes](#changes): [fp16 fixes](#fp16-fixes-needed-for-correct-outputs), [graph rewrites](#graph-rewrites-speed-exact-in-fp32), [split into encoder and rest](#split-into-encoder-and-rest), [quantization (int8)](#quantization-int8)
+- [Reproduce](#reproduce)
+
 ## Summary
 
 - **VO, 5-frame windows at 144×256: 807 ms as one model** (from 1025 ms, through exact fp16 graph rewrites). Split
