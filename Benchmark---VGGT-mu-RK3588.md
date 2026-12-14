@@ -2,7 +2,7 @@
 
 How fast [VGGT-μ](https://github.com/davnords/vggt-mu) runs on the RK3588 NPU, for visual odometry (VO) and for
 localization against a map, and what the fp16 fixes, graph rewrites, splitting the model and int8 quantization did to
-time and accuracy. Code and models: `vggt_rk3588/` (its README has the step-by-step log).
+time and accuracy. Code: `vggt_rk3588/` (its README has the step-by-step log).
 
 ## Summary
 
@@ -250,7 +250,7 @@ that int8 does not speed up.
 
 ## Reproduce
 
-The VO split models are in the repo, `vggt_rk3588/models/` (git-lfs). To rebuild and rerun, see
+The repo holds no RKNN models; build them with the Docker image (`artifacts/Dockerfile`, both environments) and
 `vggt_rk3588/README.md`: `export_static_onnx.py --part encoder|rest|conditioned-rest` (host, vggt-mu env) →
 `convert_rknn.py` (host, rknn-toolkit2) → `benchmark_split_npu.py` (board) → `compare_poses.py` (host). The one-model
 path uses `export_static_onnx.py` and `benchmark_npu.py`. The 256×224 localization models and the localization run's
