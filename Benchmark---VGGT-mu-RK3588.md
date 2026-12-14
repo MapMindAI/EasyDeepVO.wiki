@@ -1,50 +1,40 @@
 # Benchmark - VGGT-μ on the RK3588 NPU
 
 How fast [VGGT-μ](https://github.com/davnords/vggt-mu) (pose-only VO) runs on the RK3588 NPU, and what fp16 fixes,
-graph rewrites and int8 quantization did to time and accuracy. Code: `vggt_rk3588/` (export, conversion, on-board
-benchmark); its README has the step-by-step log.
-
-Setup: Firefly ROC-RK3588S-PC (3 NPU cores), librknnrt 2.5.0, rknn-toolkit2 2.4.2a1 on the host, rknn-toolkit-lite2
-on the board. One window of N = 5 frames at 144×256, no conditioning (VO), all 3 cores (`NPU_CORE_0_1_2`). Times are
-the median of 20 `rknnlite` inference calls, input conversion included. Run dates 2026-12-10 to 2026-12-14.
+graph rewrites, splitting the model and int8 quantization did to time and accuracy. Code and models: `vggt_rk3588/`
+(its README has the step-by-step log).
 
 ## Summary
 
-- **807 ms per 5-frame window (about 160 ms per frame), down from 1025 ms**, with NPU and CPU governors at
-  `performance`. With the default governors: about 920 ms, down from 1190 ms, varying 10–15% between sessions.
-- **The speed-up comes from exact fp16 graph rewrites, not quantization.** The rewrites change no output in fp32
-  (onnxruntime matches the original to about 1e-5).
-- **Accuracy is unchanged:** over 24 held-out windows, scale error median 0.95% vs 0.70% for the original and
-  translation error median 1.36% vs 1.35% of travel, both within fp16 noise.
-- **Every int8 variant broke the outputs.** Even with only the MLP matmuls in int8 (5% faster), the scale error median
-  was 29%. DINOv3's outlier activations do not survive 8-bit activations, and matmuls are only about a quarter of the
-  time anyway.
-- **What is left:** the merged stage (frames attending to each other, 12 loop steps) takes about 440 ms; global
-  attention over 805 tokens alone is 155 ms (`exSDPAttention`, 13 ms × 12 steps, on one core). The per-frame encoder
-  takes about 330 ms (65 ms per frame), the part that could be computed once per frame and buffered.
+- **One 5-frame window at 144×256 takes 807 ms as one model, down from 1025 ms**, from exact fp16 graph rewrites.
+- **Split into a per-frame encoder (68 ms per frame) and the rest (444 ms per window)**, each frame is encoded once
+  as it arrives and reused by every window containing it. A sliding window with one new frame then costs about
+  **510 ms**. With 5 new frames per window, the rest on core 0 and the encoder on cores 1 and 2 run at the same time:
+  **632 ms per window**.
+- **Accuracy is unchanged** by the rewrites and the split: over 24 held-out windows, scale error median about 1% and
+  translation error median about 1.3% of travel, all within fp16 noise.
+- **Every int8 variant broke the outputs** (scale error median 29% even with only the MLP matmuls in int8).
+- **What is left:** the rest is mostly global attention over 805 tokens, 155 ms (13 ms × 12 loop steps on one core).
 
-## Inference time
+## Setup
 
-| Model | Default governors | NPU + CPU `performance` |
-| --- | --- | --- |
-| fp16, first working export | 1190 ms | 1025 ms |
-| fp16, graph rewrites | about 920 ms | **807 ms** |
-
-Pin the clocks (until reboot; DDR is already at `performance` on this board):
+Firefly ROC-RK3588S-PC (3 NPU cores), librknnrt 2.5.0, rknn-toolkit2 2.4.2a1 on the host, rknn-toolkit-lite2 on
+the board. Windows of N = 5 frames at 144×256, no conditioning (VO). NPU and CPU governors at `performance` unless
+noted (default governors are 10–15% slower and vary between sessions):
 
 ```bash
 sudo sh -c 'echo performance > /sys/class/devfreq/fdab0000.npu/governor
   for p in /sys/devices/system/cpu/cpufreq/policy*; do echo performance > $p/scaling_governor; done'
 ```
 
-Extra cores barely help (1190 ms on 3 cores, 1232 ms on 1, before the rewrites): RKNN splits only the
-convolutions across cores. Attention, LayerNorm and reshapes run on core 0.
+Times are medians of 20 `rknnlite` calls, input conversion included. Run dates 2026-12-10 to 2026-12-14.
 
-## Pipeline and where the time goes
+## Pipeline
 
-One window runs in three stages. In (a) each frame is processed on its own, so frames could be encoded in parallel and
+One window runs in three stages. In (a) each frame is processed on its own, so frames can be encoded in parallel and
 their tokens buffered as they arrive. From (b) on, the frames attend to each other. The frame block also attends
-within one frame, but it alternates with the global block every loop step, so it belongs to (b).
+within one frame, but it alternates with the global block every loop step, so it belongs to (b). The split models
+are (a) for one frame, and (b) + (c).
 
 ```mermaid
 flowchart LR
@@ -71,8 +61,57 @@ flowchart LR
     GB -->|"after step 12"| CH
 ```
 
-Per-op profile (`RKNN_LOG_LEVEL=4`) of one profiled run, N = 5, NPU and CPU governors at `performance`. The op
-times add up to 773 ms of the 807 ms wall time; the rest is the input conversion and the call.
+## Inference time
+
+### One model
+
+| Model | Default governors | `performance` |
+| --- | --- | --- |
+| fp16, first working export | 1190 ms | 1025 ms |
+| fp16, graph rewrites | about 920 ms | **807 ms** |
+
+The 5 frames run as one batch; RKNN splits only the convolutions across the 3 cores (attention, LayerNorm and layout
+ops run on core 0), so extra cores barely help (1190 ms on 3 cores, 1232 ms on 1, before the rewrites).
+
+### Split models
+
+Per-frame encoder (`vggtmu_encoder_n1_144x256_fp16.rknn`, one frame in, its 144 tokens out):
+
+| How the frames are run | Time | Per frame |
+| --- | --- | --- |
+| 1 frame, cores 0_1_2 | 68 ms | 68 ms |
+| 1 frame, core 0 | 82 ms | 82 ms |
+| 5 frames one after another, cores 0_1_2 | 372 ms | 74 ms |
+| 5 frames batched in one model, cores 0_1_2 (as in the full model) | 350 ms | 70 ms |
+| One context per core, 5 frames from a queue | 204 ms | 41 ms throughput |
+| One context per core, 15 frames from a queue | 565 ms | 38 ms throughput, about 120 ms latency each |
+
+Rest (`vggtmu_rest_n5_144x256_fp16.rknn`, the 5 frames' tokens in, the network outputs out):
+
+| Setup | Time |
+| --- | --- |
+| Cores 0_1_2 | **444–458 ms** |
+| Core 0 | 500 ms |
+| Core 0, while encoders run on cores 1 and 2 (56 ms per frame there) | 632 ms |
+| Cores 0_1_2, while encoders run on cores 1 and 2 | about 10 s: stalls, avoid |
+
+Batching the frames saves almost nothing (70 vs 68–74 ms per frame); one context per core is what makes encoding
+fast, at the cost of about 120 ms latency per frame (the cores share memory bandwidth).
+
+### Streaming, per window
+
+| Schedule | Per window |
+| --- | --- |
+| One model, every window from scratch | 807 ms |
+| Split, 1 new frame per window (sliding window): encode it, then the rest | about 510 ms |
+| Split, 5 new frames per window: encode them one context per core, then the rest | about 650 ms |
+| Split, 5 new frames per window: rest on core 0 while the next window's frames are encoded on cores 1 and 2 | 632 ms |
+
+## Where the time goes
+
+Per-op profile (`RKNN_LOG_LEVEL=4`) of the one-model export, one profiled run. The op times add up to 773 ms of the
+807 ms wall time; the rest is the input conversion and the call. The split models' times above match: 68 ms × 5
+frames vs 327 ms for (a), 444 ms vs 452 ms for (b) + (c).
 
 | Stage | First working export | Graph rewrites | Share |
 | --- | --- | --- | --- |
@@ -91,15 +130,11 @@ Op types per stage, rewritten model ((c) is under 4 ms for each):
 | (a) | 68 ms | 104 ms | 29 ms | 29 ms | 52 ms (161 before the rewrites) | 46 ms (block 0's softmax and Mul included) |
 | (b) | 199 ms (global 155, frame 43) | 71 ms | 53 ms | 32 ms | 61 ms (97 before) | 22 ms |
 
-- **The rewrites cut mostly (a):** 499 to 327 ms. Layout ops in (a) went from 161 to 52 ms: RoPE no longer
-  needs reshapes and slicing, and the frames are no longer unstacked. In (b) only the frame blocks got faster (221 to
+- **The rewrites cut mostly (a):** 499 to 327 ms. Layout ops in (a) went from 161 to 52 ms: RoPE no longer needs
+  reshapes and slicing, and the frames are no longer unstacked. In (b) only the frame blocks got faster (221 to
   176 ms).
-- **(b) is the floor per window:** with every frame's tokens buffered, a window still costs (b) + (c), about 450 ms
-  for N = 5. Global attention grows with the square of N × 161 tokens and runs on one core.
+- **(b) is the floor per window.** Global attention grows with the square of N × 161 tokens and runs on one core.
 - **(c) is negligible.**
-
-Before the rewrites, two thirds of op time ran on a single core (attention, LayerNorm, reshapes), and layout ops
-(Reshape, Split, RoPE slicing) cost about as much as the matmuls.
 
 ## Changes
 
@@ -121,12 +156,19 @@ The RKNN model runs in fp16 (largest value 65504). Two exact fixes at export mak
 | Patch embedding on the stacked frames, as a 4×4 stride-4 space-to-depth convolution (one-hot weights), then a 4×4 stride-4 projection | RKNN ran the 16×16 stride-16 convolution at 9% MAC usage, and unstacking the frames before it was a CPU transpose | about 75 ms, measured together with block 0's RoPE in the channel layout |
 | Frame block: q and k as (frames × heads, head dim, 1, tokens), the per-head qk LayerNorm over that channel axis, rotate_half as a 1×1 convolution | RKNN otherwise moved q and k through two more layouts every loop step | about 45 ms |
 
-Tried without gain: `enable_flash_attention` (no change); computing block 0's row maximum with MaxPool on the NPU
-instead of ReduceMax on the CPU (slower overall); a separate one-frame encoder model per NPU core (3 frames in
-118 ms in parallel, measured against an estimated 260 ms for the encoder inside the full model, so judged not worth a
-second model; the profile above puts that encoder at 327 ms, so this is worth retrying with stage (a) split out).
+Every export is checked against the unmodified model in onnxruntime (largest error about 1e-4).
 
-### Quantization (int8)
+### Split into encoder and rest
+
+`export_static_onnx.py --part encoder` exports (a), `--part rest` exports (b) + (c) on the encoder's tokens. In
+onnxruntime, the per-frame encoder five times then the rest gives the full model's outputs exactly. The one-frame
+encoder needs `convert_rknn.py --disable-rules bypass_two_transpose swap_transpose_concat` (the converter crashes
+otherwise).
+
+Tried without gain: `enable_flash_attention` (no change); computing block 0's row maximum with MaxPool on the NPU
+instead of ReduceMax on the CPU (slower overall).
+
+## Quantization (int8)
 
 Calibration: 24 real 5-frame windows from 4 sequences. Accuracy on 24 other windows.
 
@@ -137,9 +179,9 @@ Calibration: 24 real 5-frame windows from 4 sequences. Accuracy on 24 other wind
 | Hybrid, `auto_hybrid` (layers under cosine 0.98 kept fp16) | 820 ms (vs 853 fp16) | 432% | no |
 | Hybrid, only the 80 MLP matmuls int8 (`hybrid_quantization_step1/2`) | 776 ms | 29% | no |
 
-The fp16 reference in the MLP-only row is 821 ms in that session, against 807 ms in the summary: run-to-run spread.
-int8 would also need a matmul-heavy profile to pay off; here most of the time is attention, normalization and layout
-ops that int8 does not speed up.
+The fp16 reference in the MLP-only row is 821 ms in that session, against 807 ms above: run-to-run spread. int8
+would also need a matmul-heavy profile to pay off; here most of the time is attention, normalization and layout ops
+that int8 does not speed up.
 
 ## Accuracy
 
@@ -150,6 +192,7 @@ Translation error is the largest per-frame error in each window, relative to the
 | --- | --- | --- |
 | fp16, first working export | 0.70% (4.6%) | 1.35% (3.6%) |
 | fp16, graph rewrites | 0.95% (3.5%) | 1.36% (3.2%) |
+| fp16, split (encoder per frame, then rest) | 1.13% (3.6%) | 1.28% (3.1%) |
 | int8, MLP matmuls only | 29% (125%) | 27% (97%) |
 
 A single window does not separate the fp16 models: on the reference window the rewritten model's scale was off by
@@ -157,5 +200,7 @@ A single window does not separate the fp16 models: on the reference window the r
 
 ## Reproduce
 
-See `vggt_rk3588/README.md`: `export_static_onnx.py` (host, vggt-mu env) → `convert_rknn.py` (host,
-rknn-toolkit2, about 6 min) → `benchmark_npu.py` (board) → `compare_poses.py` (host).
+The split models are in the repo, `vggt_rk3588/models/` (git-lfs). To rebuild and rerun, see
+`vggt_rk3588/README.md`: `export_static_onnx.py --part encoder|rest` (host, vggt-mu env) → `convert_rknn.py` (host,
+rknn-toolkit2) → `benchmark_split_npu.py` (board) → `compare_poses.py` (host). The one-model path uses
+`export_static_onnx.py` and `benchmark_npu.py`.
