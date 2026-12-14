@@ -19,8 +19,9 @@ the median of 20 `rknnlite` inference calls, input conversion included. Run date
 - **Every int8 variant broke the outputs.** Even with only the MLP matmuls in int8 (5% faster), the scale error median
   was 29%. DINOv3's outlier activations do not survive 8-bit activations, and matmuls are only about a quarter of the
   time anyway.
-- **What is left:** the trunk takes about 600 of the 807 ms, most of it global attention over 805 tokens
-  (`exSDPAttention`, 13 ms × 12 loop steps, on one core).
+- **What is left:** the merged stage (frames attending to each other, 12 loop steps) takes about 440 ms; global
+  attention over 805 tokens alone is 155 ms (`exSDPAttention`, 13 ms × 12 steps, on one core). The per-frame encoder
+  takes about 330 ms (65 ms per frame), the part that could be computed once per frame and buffered.
 
 ## Inference time
 
@@ -39,22 +40,66 @@ sudo sh -c 'echo performance > /sys/class/devfreq/fdab0000.npu/governor
 Extra cores barely help (1190 ms on 3 cores, 1232 ms on 1, before the rewrites): RKNN splits only the
 convolutions across cores. Attention, LayerNorm and reshapes run on core 0.
 
-## Where the time went
+## Pipeline and where the time goes
 
-Per-op profile (`RKNN_LOG_LEVEL=4`) of the first working export: two thirds of op time ran on a single core, and
-layout ops (Reshape, Split, RoPE slicing) cost about as much as the matmuls.
+One window runs in three stages. In (a) each frame is processed on its own, so frames could be encoded in parallel and
+their tokens buffered as they arrive. From (b) on, the frames attend to each other. The frame block also attends
+within one frame, but it alternates with the global block every loop step, so it belongs to (b).
 
-| Op type | Share |
-| --- | --- |
-| Attention (`exSDPAttention`) | 23% |
-| Matmuls (`Conv`, `ConvAdd`) | 26% |
-| Reshape | 13% |
-| LayerNorm (`exNorm`) | 9% |
-| Split | 8% |
-| GELU, Mul, Transpose, Add, other | 21% |
+```mermaid
+flowchart LR
+    subgraph A["(a) Per frame: parallel, can be buffered"]
+        direction TB
+        F1["frame 1<br/>3×144×256"] --> E1["patch embedding<br/>DINOv3 ViT-B, 12 blocks<br/>projection 768→384"]
+        F2["frame 2"] --> E2["same encoder"]
+        FN["frame N"] --> EN["same encoder"]
+    end
+    subgraph B["(b) Merged: frames interact, 12 loop steps"]
+        direction TB
+        T["17 special + 144 image<br/>tokens per frame"] --> FB["frame block<br/>attention within each frame"]
+        FB --> GB["global block<br/>attention over N×161 tokens"]
+        GB -->|"next step"| FB
+    end
+    subgraph C["(c) Pose heads"]
+        direction TB
+        CH["camera head<br/>per-frame pose"] --> RH["relative-pose head<br/>every frame pair"]
+        CH --> SH["scale head<br/>metric scale"]
+    end
+    E1 --> T
+    E2 --> T
+    EN --> T
+    GB -->|"after step 12"| CH
+```
 
-By part: the DINOv3 encoder took about 45% of op time, the looped frame and global blocks of the trunk about 50%,
-and the heads under 2%.
+Per-op profile (`RKNN_LOG_LEVEL=4`) of one profiled run, N = 5, NPU and CPU governors at `performance`. The op
+times add up to 773 ms of the 807 ms wall time; the rest is the input conversion and the call.
+
+| Stage | First working export | Graph rewrites | Share |
+| --- | --- | --- | --- |
+| (a) Per frame: patch embedding, DINOv3 encoder, projection | 499 ms | **327 ms** (65 ms per frame) | 42% |
+| (b) Merged: 12 × (frame block + global block) | 485 ms | **438 ms** | 56% |
+| of which, frame blocks | 221 ms | 176 ms | |
+| of which, global blocks | 262 ms | 261 ms | |
+| (c) Pose heads: camera, relative-pose, scale | 14 ms | **14 ms** | 2% |
+| Op time, total | 997 ms | 773 ms | |
+| Wall time (median of 20) | 1025 ms | 807 ms | |
+
+Op types per stage, rewritten model ((c) is under 4 ms for each):
+
+| Stage | Attention (`exSDPAttention`) | Matmuls (`Conv`, `ConvAdd`) | LayerNorm | GELU | Split, Transpose, Reshape | Other |
+| --- | --- | --- | --- | --- | --- | --- |
+| (a) | 68 ms | 104 ms | 29 ms | 29 ms | 52 ms (161 before the rewrites) | 46 ms (block 0's softmax and Mul included) |
+| (b) | 199 ms (global 155, frame 43) | 71 ms | 53 ms | 32 ms | 61 ms (97 before) | 22 ms |
+
+- **The rewrites cut mostly (a):** 499 to 327 ms. Layout ops in (a) went from 161 to 52 ms: RoPE no longer
+  needs reshapes and slicing, and the frames are no longer unstacked. In (b) only the frame blocks got faster (221 to
+  176 ms).
+- **(b) is the floor per window:** with every frame's tokens buffered, a window still costs (b) + (c), about 450 ms
+  for N = 5. Global attention grows with the square of N × 161 tokens and runs on one core.
+- **(c) is negligible.**
+
+Before the rewrites, two thirds of op time ran on a single core (attention, LayerNorm, reshapes), and layout ops
+(Reshape, Split, RoPE slicing) cost about as much as the matmuls.
 
 ## Changes
 
@@ -78,8 +123,8 @@ The RKNN model runs in fp16 (largest value 65504). Two exact fixes at export mak
 
 Tried without gain: `enable_flash_attention` (no change); computing block 0's row maximum with MaxPool on the NPU
 instead of ReduceMax on the CPU (slower overall); a separate one-frame encoder model per NPU core (3 frames in
-118 ms in parallel, but the encoder inside the full model only takes about 260 ms, so about 40 ms saved for a
-second model).
+118 ms in parallel, measured against an estimated 260 ms for the encoder inside the full model, so judged not worth a
+second model; the profile above puts that encoder at 327 ms, so this is worth retrying with stage (a) split out).
 
 ### Quantization (int8)
 
