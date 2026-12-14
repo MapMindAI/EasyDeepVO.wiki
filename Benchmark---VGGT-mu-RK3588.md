@@ -325,3 +325,7 @@ path uses `export_static_onnx.py` and `benchmark_npu.py`. The 256×224 localizat
 scripts (query recording, the board script, the replay through `evaluate_pair`) are not in the repo. The map-cache
 split: `export_static_onnx.py --part cache|query`, `benchmark_query_npu.py` (board, timing) and
 `localization_query_accuracy.py` (host, accuracy); its NPU accuracy check is not in the repo.
+
+The models, logs and results behind these tables, including the scripts not in the repo, are on the NAS in
+`/mnt/car/raw/looper/benchmark/vggt_rk3588/` (the map-cache run is in `localization_query_224x256/`); the test set is
+`/mnt/car/raw/looper/benchmark/vggtmu_loc_20261209/`.
