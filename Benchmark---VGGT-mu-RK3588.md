@@ -12,6 +12,7 @@ time and accuracy. Code: `vggt_rk3588/`; step-by-step log: `docs/vggt_rk3588_pro
 - [VO: inference time](#vo-inference-time): [one model](#one-model), [split models](#split-models), [streaming, per window](#streaming-per-window)
 - [Localization: inference time](#localization-inference-time)
 - [Localization with a reusable map cache](#localization-with-a-reusable-map-cache): [time](#time), [accuracy](#accuracy)
+- [Loop steps](#loop-steps)
 - [Where the time goes](#where-the-time-goes)
 - [Accuracy](#accuracy-1): [VO](#vo), [localization](#localization)
 - [Changes](#changes): [fp16 fixes](#fp16-fixes-needed-for-correct-outputs), [graph rewrites](#graph-rewrites-speed-exact-in-fp32), [split into encoder and rest](#split-into-encoder-and-rest), [quantization (int8)](#quantization-int8)
@@ -30,6 +31,8 @@ time and accuracy. Code: `vggt_rk3588/`; step-by-step log: `docs/vggt_rk3588_pro
 - **Localization with a reusable map cache (vggt-mu's `VGGTMu.query`): 410–560 ms per query** with 4–7 map images,
   2.3–3× faster than the full model, but less accurate: recall at 0.25 m / 2° 41.8% vs 49.8% (with the query's focal
   length). Only for a fixed set of map images: rebuilding the cache per query is slower than the full model.
+- **Loop steps (8–16, default 12) trade time for accuracy linearly:** 8 steps cut the full model's localization to
+  648–1173 ms (−28 to −31%) for 46.1% recall at 0.25 m / 2° (−3.7 points); 16 steps give 51.6% (+1.8) at 1193–2273 ms.
 - **Every int8 variant broke the outputs** (scale error median 29% even with only the MLP matmuls in int8).
 - **What is left:** global attention over all frames' tokens, on one core: 155 ms of the VO window, 677 ms of the
   7-image localization query.
@@ -204,6 +207,42 @@ N = 6 56.8 / 43.5 / 49.1%, N = 7 40.5 / 26.9 / 34.1%, N = 8 27.7 / 16.7 / 22.8%.
 - **The NPU matches PyTorch:** on the first 30 queries per N, with both models on the NPU, the error differs from
   PyTorch's by 1.3 cm (median; 4.9 cm p90) with the focal length, and recall is the same.
 
+## Loop steps
+
+VGGT-μ runs its trunk for 12 loop steps and was trained with 8 to 16. Each step count was exported with
+`export_static_onnx.py --steps` and timed on the board in one session (256×224, cores 0_1_2, clocks pinned, median of 10
+runs; cells vary by up to about 100 ms). Accuracy is on the 4268 benchmark queries with 5–8 images (PyTorch fp32, host).
+Full model: encode the query, then the conditioned rest with the map tokens buffered. Map cache: encode the query, then
+the query model, with the cache reused.
+
+| Steps | Full model, R = 4 / 5 / 6 / 7 map images | Map cache, R = 4 / 5 / 6 / 7 | Cache model, R = 4 / 7 |
+| ---: | --- | --- | --- |
+| 8 | 648 / 815 / 980 / 1173 ms | 314 / 345 / 378 / 412 ms | 417 / 1065 ms |
+| 10 | 779 / 964 / 1183 / 1401 ms | 417 / 405 / 443 / 484 ms | 514 / 1323 ms |
+| 12 | 904 / 1117 / 1422 / 1698 ms | 420 / 458 / 504 / 551 ms | 639 / 1586 ms |
+| 14 | 1037 / 1285 / 1829 / 1948 ms | 456 / 583 / 569 / 626 ms | 713 / 1855 ms |
+| 16 | 1193 / 1431 / 1954 / 2273 ms | 505 / 570 / 628 / 699 ms | 856 / 2112 ms |
+
+Recall at 0.25 m, 2° / at 1 m, 10° and the median error:
+
+| Steps | Full model, benchmark solver | `query` | `query + focal` |
+| ---: | --- | --- | --- |
+| 8 | 46.1% / 56.5%, 0.38 m, 0.84° | 31.7% / 51.6%, 0.85 m, 1.93° | 38.1% / 54.4%, 0.62 m, 1.34° |
+| 10 | 48.1% / 57.8%, 0.31 m, 0.68° | 34.6% / 52.8%, 0.77 m, 1.74° | 40.8% / 55.6%, 0.52 m, 1.21° |
+| 12 | 49.8% / 59.0%, 0.25 m, 0.63° | 36.1% / 53.6%, 0.70 m, 1.69° | 41.8% / 56.2%, 0.48 m, 1.10° |
+| 14 | 50.9% / 59.8%, 0.22 m, 0.58° | 36.7% / 53.9%, 0.70 m, 1.62° | 42.4% / 56.7%, 0.45 m, 1.04° |
+| 16 | 51.6% / 60.5%, 0.21 m, 0.56° | 36.9% / 54.2%, 0.67 m, 1.60° | 42.6% / 57.0%, 0.45 m, 0.99° |
+
+Per number of images, full model at 0.25 m / 2°, steps 8 → 16: N = 5 67.6 → 71.8%, N = 6 53.8 → 58.6%, N = 7
+35.9 → 42.9%, N = 8 23.8 → 29.2%.
+
+- **Time is linear in the steps** apart from the encoder (110 ms): each step costs the full model about 70 ms at R = 4
+  and 140 ms at R = 7, and the map cache's query 24–36 ms.
+- **Accuracy still grows past 12 steps**, by smaller amounts: 8 → 12 adds 3.7 points at 0.25 m / 2° for the full model,
+  12 → 16 adds 1.8. The query model gains less (+0.8 with the focal length, 12 → 16).
+- **The step count doesn't close the gap between the two:** the full model at 8 steps (46.1%) beats the map cache at 16
+  (42.6%) and costs 1.5–2.1x the time of the map cache at 12 steps.
+
 ## Where the time goes
 
 Per-op profiles (`RKNN_LOG_LEVEL=4`), one profiled run each. Op times add up to within 5% of the wall times above.
@@ -327,5 +366,6 @@ split: `export_static_onnx.py --part cache|query`, `benchmark_query_npu.py` (boa
 `localization_query_accuracy.py` (host, accuracy); its NPU accuracy check is not in the repo.
 
 The models, logs and results behind these tables, including the scripts not in the repo, are on the NAS in
-`/mnt/car/raw/looper/benchmark/vggt_rk3588/` (the map-cache run is in `localization_query_224x256/`); the test set is
+`/mnt/car/raw/looper/benchmark/vggt_rk3588/` (the map-cache run is in `localization_query_224x256/`, the loop-step
+sweep in `loop_steps_224x256/`); the test set is
 `/mnt/car/raw/looper/benchmark/vggtmu_loc_20261209/`.
