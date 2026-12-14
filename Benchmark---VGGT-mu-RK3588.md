@@ -14,6 +14,9 @@ time and accuracy. Code: `vggt_rk3588/`; step-by-step log: `docs/vggt_rk3588_pro
   query encodes only itself.
 - **The NPU keeps onnxruntime's localization recall within 1 point** at every window size, over the benchmark's 4268
   queries with 5–8 images: 49.3% vs 49.8% within 0.25 m / 2°, 59.1% vs 59.0% within 1 m / 10°.
+- **Localization with a reusable map cache (vggt-mu's `VGGTMu.query`): 410–560 ms per query** with 4–7 map images,
+  2.3–3× faster than the full model, but less accurate: recall at 0.25 m / 2° 41.8% vs 49.8% (with the query's focal
+  length). Only for a fixed set of map images: rebuilding the cache per query is slower than the full model.
 - **Every int8 variant broke the outputs** (scale error median 29% even with only the MLP matmuls in int8).
 - **What is left:** global attention over all frames' tokens, on one core: 155 ms of the VO window, 677 ms of the
   7-image localization query.
@@ -136,6 +139,58 @@ Buffering the map tokens saves 200–600 ms per query and costs 168 KiB per map 
 benchmark's maps retrieve 419–1022 distinct images, 70–170 MiB. Encoding a whole map ahead runs at about 62 ms per
 image with one context per core.
 
+## Localization with a reusable map cache
+
+vggt-mu's `VGGTMu.query` runs the map images once into a `ReferenceCache`: for each of the 12 loop steps, the global
+block's keys and values, plus the camera head's. A query image then runs alone through the loop, attending to the cache;
+the map images never attend to it. `export_static_onnx.py --part cache` exports the first step (the map images' input
+of (b) → the cache: 35–62 MiB for 4–7 images), `--part query` the second (one image's input of (b) and the cache → its
+edges to the map images). The query pose is fused from those edges as vggt-mu's odometry tracks a frame: edges with
+confidence ≥ 0.9 (else the best one), each giving `map_c2w @ relative`, averaged with weights from the information
+matrices. vggt-mu's solver can't take them: its rotation averaging reads only the map-to-query edges.
+
+### Time
+
+256×224, cores 0_1_2, the full model's rest timed in the same session.
+
+| Stage | 4 map images (N = 5) | 5 (N = 6) | 6 (N = 7) | 7 (N = 8) |
+| --- | ---: | ---: | ---: | ---: |
+| Encoder, 1 image | 110 ms | 110 ms | 110 ms | 110 ms |
+| Query model, cache passed in fp32 | 298 ms | 344 ms | 395 ms | 451 ms |
+| Query model, cache passed in fp16 | 227 ms | 303 ms | 285 ms | 387 ms |
+| **Per query, cache reused**: encode the query, then the query model | **410 ms** | **457 ms** | **509 ms** | **562 ms** |
+| Cache model | 614 ms | 956 ms | 1301 ms | 1532 ms |
+| Per query, cache rebuilt: cache model, encode, query model | 1056 ms | 1435 ms | 1695 ms | 2222 ms |
+| Full model's rest, N = map images + 1 | 803 ms | 1013 ms | 1310 ms | 1546 ms |
+| Full model per query, map tokens buffered (above) | 946 ms | 1140 ms | 1440 ms | 1711 ms |
+
+- **The cache pays off only when reused.** The cache model writes out 33 tensors of keys and values and is as slow as
+  the full model's rest with one more image. In the benchmark every query retrieves its own map images.
+- **Moving the cache costs 50–110 ms per query** (fp32 vs fp16 rows). The C API's `rknn_set_io_mem` would keep it on
+  the NPU between queries (not tried).
+
+### Accuracy
+
+All 4744 benchmark queries in PyTorch fp32 (`localization_query_accuracy.py`); the table is the 4268 with 5–8 images.
+`query`: `VGGTMu.query` as upstream, so the query image gets no conditioning. `query + focal`: the query's focal length
+embedding added to its input, as the full model gets it (free on the NPU: the input is summed on the host).
+
+| Method | < 0.25 m, 2° | < 0.5 m, 5° | < 1 m, 10° | Median error |
+| --- | ---: | ---: | ---: | ---: |
+| Full model, benchmark solver | 49.8% | 55.1% | 59.0% | 0.25 m, 0.63° |
+| Full model, its query-to-map edges fused as above | 49.6% | 55.0% | 58.8% | 0.26 m, 0.60° |
+| `query` | 36.1% | 45.0% | 53.6% | 0.70 m, 1.69° |
+| `query + focal` | 41.8% | 49.9% | 56.2% | 0.48 m, 1.10° |
+
+Per number of images, recall at 0.25 m / 2° (full model / `query` / `query + focal`): N = 5 70.7 / 54.3 / 57.5%,
+N = 6 56.8 / 43.5 / 49.1%, N = 7 40.5 / 26.9 / 34.1%, N = 8 27.7 / 16.7 / 22.8%.
+
+- **Fusing the edges is not the loss:** applied to the full model's edges it stays within 3 cm (median) of the solver.
+- **The loss is fine accuracy** (−8 points at 0.25 m / 2°, −3 at 1 m / 10°), likely because the map images never see
+  the query. The query's focal length recovers about 40% of it.
+- **The NPU matches PyTorch:** on the first 30 queries per N, with both models on the NPU, the error differs from
+  PyTorch's by 1.3 cm (median; 4.9 cm p90) with the focal length, and recall is the same.
+
 ## Where the time goes
 
 Per-op profiles (`RKNN_LOG_LEVEL=4`), one profiled run each. Op times add up to within 5% of the wall times above.
@@ -254,4 +309,6 @@ The repo holds no RKNN models; build them with the Docker image (`artifacts/Dock
 `vggt_rk3588/README.md`: `export_static_onnx.py --part encoder|rest|conditioned-rest` (host, vggt-mu env) →
 `convert_rknn.py` (host, rknn-toolkit2) → `benchmark_split_npu.py` (board) → `compare_poses.py` (host). The one-model
 path uses `export_static_onnx.py` and `benchmark_npu.py`. The 256×224 localization models and the localization run's
-scripts (query recording, the board script, the replay through `evaluate_pair`) are not in the repo.
+scripts (query recording, the board script, the replay through `evaluate_pair`) are not in the repo. The map-cache
+split: `export_static_onnx.py --part cache|query`, `benchmark_query_npu.py` (board, timing) and
+`localization_query_accuracy.py` (host, accuracy); its NPU accuracy check is not in the repo.
