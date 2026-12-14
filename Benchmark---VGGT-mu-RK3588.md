@@ -2,7 +2,7 @@
 
 How fast [VGGT-μ](https://github.com/davnords/vggt-mu) runs on the RK3588 NPU, for visual odometry (VO) and for
 localization against a map, and what the fp16 fixes, graph rewrites, splitting the model and int8 quantization did to
-time and accuracy. Code: `vggt_rk3588/` (its README has the step-by-step log).
+time and accuracy. Code: `vggt_rk3588/`; step-by-step log: `docs/vggt_rk3588_progress.md`.
 
 ## Summary
 
