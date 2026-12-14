@@ -1,53 +1,60 @@
 # Benchmark - VGGT-μ on the RK3588 NPU
 
-How fast [VGGT-μ](https://github.com/davnords/vggt-mu) (pose-only VO) runs on the RK3588 NPU, and what fp16 fixes,
-graph rewrites, splitting the model and int8 quantization did to time and accuracy. Code and models: `vggt_rk3588/`
-(its README has the step-by-step log).
+How fast [VGGT-μ](https://github.com/davnords/vggt-mu) runs on the RK3588 NPU, for visual odometry (VO) and for
+localization against a map, and what the fp16 fixes, graph rewrites, splitting the model and int8 quantization did to
+time and accuracy. Code and models: `vggt_rk3588/` (its README has the step-by-step log).
 
 ## Summary
 
-- **One 5-frame window at 144×256 takes 807 ms as one model, down from 1025 ms**, from exact fp16 graph rewrites.
-- **Split into a per-frame encoder (68 ms per frame) and the rest (444 ms per window)**, each frame is encoded once
-  as it arrives and reused by every window containing it. A sliding window with one new frame then costs about
-  **510 ms**. With 5 new frames per window, the rest on core 0 and the encoder on cores 1 and 2 run at the same time:
-  **632 ms per window**.
-- **Accuracy is unchanged** by the rewrites and the split: over 24 held-out windows, scale error median about 1% and
-  translation error median about 1.3% of travel, all within fp16 noise.
+- **VO, 5-frame windows at 144×256: 807 ms as one model** (from 1025 ms, through exact fp16 graph rewrites). Split
+  into a per-frame encoder (68 ms per frame) and the rest (444 ms per window), a sliding window with one new frame costs
+  about **510 ms**. Accuracy is unchanged: scale error median about 1% over 24 held-out windows.
+- **Localization at 256×224 with map poses and focal lengths: 946 ms per query with 5 images, 1140 ms with 6,
+  1440 ms with 7, 1711 ms with 8.** The map images' encoder output (168 KiB each) is computed once and buffered, so each
+  query encodes only itself.
+- **The NPU keeps onnxruntime's localization recall within 1 point** at every window size, over the benchmark's 4268
+  queries with 5–8 images: 49.3% vs 49.8% within 0.25 m / 2°, 59.1% vs 59.0% within 1 m / 10°.
 - **Every int8 variant broke the outputs** (scale error median 29% even with only the MLP matmuls in int8).
-- **What is left:** the rest is mostly global attention over 805 tokens, 155 ms (13 ms × 12 loop steps on one core).
+- **What is left:** global attention over all frames' tokens, on one core: 155 ms of the VO window, 677 ms of the
+  7-image localization query.
 
 ## Setup
 
-Firefly ROC-RK3588S-PC (3 NPU cores), librknnrt 2.5.0, rknn-toolkit2 2.4.2a1 on the host, rknn-toolkit-lite2 on
-the board. Windows of N = 5 frames at 144×256, no conditioning (VO). NPU and CPU governors at `performance` unless
-noted (default governors are 10–15% slower and vary between sessions):
+Firefly ROC-RK3588S-PC (3 NPU cores), librknnrt 2.5.0, rknn-toolkit2 2.4.2a1 on the host, rknn-toolkit-lite2 on the
+board. Image sizes are height × width. NPU and CPU governors at `performance` unless noted (default governors are
+10–15% slower and vary between sessions):
 
 ```bash
 sudo sh -c 'echo performance > /sys/class/devfreq/fdab0000.npu/governor
   for p in /sys/devices/system/cpu/cpufreq/policy*; do echo performance > $p/scaling_governor; done'
 ```
 
-Times are medians of 20 `rknnlite` calls, input conversion included. Run dates 2026-12-10 to 2026-12-14.
+Times are medians of 10–20 `rknnlite` calls, input conversion included. Run dates 2026-12-10 to 2026-12-14.
+
+| Use | Input | Conditioning | Images per call |
+| --- | --- | --- | --- |
+| VO | 144×256 (144 image tokens per frame) | none | 5 |
+| Localization | 256×224 (224 image tokens per frame) | map images' poses and focal lengths; the query last | 5–8 |
 
 ## Pipeline
 
-One window runs in three stages. In (a) each frame is processed on its own, so frames can be encoded in parallel and
+One call runs in three stages. In (a) each frame is processed on its own, so frames can be encoded in parallel and
 their tokens buffered as they arrive. From (b) on, the frames attend to each other. The frame block also attends
-within one frame, but it alternates with the global block every loop step, so it belongs to (b). The split models
-are (a) for one frame, and (b) + (c).
+within one frame, but it alternates with the global block every loop step, so it belongs to (b). The split models are
+(a) for one frame, and (b) + (c).
 
 ```mermaid
 flowchart LR
     subgraph A["(a) Per frame: parallel, can be buffered"]
         direction TB
-        F1["frame 1<br/>3×144×256"] --> E1["patch embedding<br/>DINOv3 ViT-B, 12 blocks<br/>projection 768→384"]
+        F1["frame 1"] --> E1["patch embedding<br/>DINOv3 ViT-B, 12 blocks<br/>projection 768→384"]
         F2["frame 2"] --> E2["same encoder"]
         FN["frame N"] --> EN["same encoder"]
     end
     subgraph B["(b) Merged: frames interact, 12 loop steps"]
         direction TB
-        T["17 special + 144 image<br/>tokens per frame"] --> FB["frame block<br/>attention within each frame"]
-        FB --> GB["global block<br/>attention over N×161 tokens"]
+        T["17 special + image tokens per frame<br/>(+ pose embedding, localization)"] --> FB["frame block<br/>attention within each frame"]
+        FB --> GB["global block<br/>attention over all frames' tokens"]
         GB -->|"next step"| FB
     end
     subgraph C["(c) Pose heads"]
@@ -61,7 +68,12 @@ flowchart LR
     GB -->|"after step 12"| CH
 ```
 
-## Inference time
+For localization, the pose embedding (PoseConditioner, 2 ms in numpy) and the input of (b) (special tokens + image
+tokens + pose embedding, about 1 ms) are computed on the board's CPU, so one rest model per N takes a single input.
+
+## VO: inference time
+
+144×256, N = 5, no conditioning.
 
 ### One model
 
@@ -107,23 +119,38 @@ fast, at the cost of about 120 ms latency per frame (the cores share memory band
 | Split, 5 new frames per window: encode them one context per core, then the rest | about 650 ms |
 | Split, 5 new frames per window: rest on core 0 while the next window's frames are encoded on cores 1 and 2 | 632 ms |
 
+## Localization: inference time
+
+256×224, map images first and the query last, poses and focal lengths of the map images as conditioning. Real
+benchmark queries, cores 0_1_2.
+
+| Stage | N = 5 | N = 6 | N = 7 | N = 8 |
+| --- | ---: | ---: | ---: | ---: |
+| Encoder, 1 frame | 113 ms | 113 ms | 113 ms | 113 ms |
+| Pose embedding and input of (b), numpy | 3 ms | 3 ms | 3 ms | 3 ms |
+| Rest | 811 ms | 1015 ms | 1275 ms | 1576 ms |
+| **Per query, map tokens buffered**: encode the query, then the rest | **946 ms** | **1140 ms** | **1440 ms** | **1711 ms** |
+| Per query, all N images encoded (one context per core), then the rest | 1160 ms | 1395 ms | 2043 ms | 2100 ms |
+
+Buffering the map tokens saves 200–600 ms per query and costs 168 KiB per map image (224 tokens × 384 fp16): the
+benchmark's maps retrieve 419–1022 distinct images, 70–170 MiB. Encoding a whole map ahead runs at about 62 ms per
+image with one context per core.
+
 ## Where the time goes
 
-Per-op profile (`RKNN_LOG_LEVEL=4`) of the one-model export, one profiled run. The op times add up to 773 ms of the
-807 ms wall time; the rest is the input conversion and the call. The split models' times above match: 68 ms × 5
-frames vs 327 ms for (a), 444 ms vs 452 ms for (b) + (c).
+Per-op profiles (`RKNN_LOG_LEVEL=4`), one profiled run each. Op times add up to within 5% of the wall times above.
 
-| Stage | First working export | Graph rewrites | Share |
+| Stage | VO, one model, first working export | VO, one model, graph rewrites | Localization, N = 7 (split models) |
 | --- | --- | --- | --- |
-| (a) Per frame: patch embedding, DINOv3 encoder, projection | 499 ms | **327 ms** (65 ms per frame) | 42% |
-| (b) Merged: 12 × (frame block + global block) | 485 ms | **438 ms** | 56% |
-| of which, frame blocks | 221 ms | 176 ms | |
-| of which, global blocks | 262 ms | 261 ms | |
-| (c) Pose heads: camera, relative-pose, scale | 14 ms | **14 ms** | 2% |
-| Op time, total | 997 ms | 773 ms | |
-| Wall time (median of 20) | 1025 ms | 807 ms | |
+| (a) Per frame: patch embedding, DINOv3 encoder, projection | 499 ms | **327 ms** (65 ms per frame) | 116 ms (the query only) |
+| (b) Merged: 12 × (frame block + global block) | 485 ms | **438 ms** | **1272 ms** |
+| of which, frame blocks | 221 ms | 176 ms | 368 ms |
+| of which, global blocks | 262 ms | 261 ms | 904 ms (attention 677) |
+| (c) Pose heads: camera, relative-pose, scale | 14 ms | **14 ms** | 20 ms |
+| Op time, total | 997 ms | 773 ms | 1412 ms |
+| Wall time | 1025 ms | 807 ms | 1440 ms |
 
-Op types per stage, rewritten model ((c) is under 4 ms for each):
+Op types per stage, VO rewritten model ((c) is under 4 ms for each):
 
 | Stage | Attention (`exSDPAttention`) | Matmuls (`Conv`, `ConvAdd`) | LayerNorm | GELU | Split, Transpose, Reshape | Other |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -133,8 +160,44 @@ Op types per stage, rewritten model ((c) is under 4 ms for each):
 - **The rewrites cut mostly (a):** 499 to 327 ms. Layout ops in (a) went from 161 to 52 ms: RoPE no longer needs
   reshapes and slicing, and the frames are no longer unstacked. In (b) only the frame blocks got faster (221 to
   176 ms).
-- **(b) is the floor per window.** Global attention grows with the square of N × 161 tokens and runs on one core.
+- **(b) is the floor per call.** Global attention grows with the square of the token count (805 for VO, 1687 for the
+  7-image localization query) and runs on one core: 13 ms per loop step for VO, 56 ms for localization at N = 7.
 - **(c) is negligible.**
+
+## Accuracy
+
+### VO
+
+NPU outputs vs onnxruntime fp32 on 24 held-out windows (6 per sequence, 4 sequences), poses from vggt-mu's solver.
+Translation error is the largest per-frame error in each window, relative to the window's travel.
+
+| Model | Scale error median (max) | Translation error / travel, median (max) |
+| --- | --- | --- |
+| fp16, first working export | 0.70% (4.6%) | 1.35% (3.6%) |
+| fp16, graph rewrites | 0.95% (3.5%) | 1.36% (3.2%) |
+| fp16, split (encoder per frame, then rest) | 1.13% (3.6%) | 1.28% (3.1%) |
+| int8, MLP matmuls only | 29% (125%) | 27% (97%) |
+
+A single window does not separate the fp16 models: on the reference window the rewritten model's scale was off by
+2.4% and the original's by 0.4%, while over 24 windows they are the same.
+
+### Localization
+
+Every query of the [localization benchmark](Benchmark---VGGT-mu-Localization) with 5–8 images (4268 of 4744), run on
+the NPU and solved by the benchmark's own `evaluate_pair` (known map poses fixed). Recall is against ground truth; the
+pose difference is NPU vs onnxruntime.
+
+| N | Queries | NPU vs onnxruntime, position median / p95 | rotation median / p95 | < 0.25 m, 2°: onnxruntime / NPU | < 1 m, 10°: onnxruntime / NPU |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 888 | 0.011 / 1.03 m | 0.07 / 3.8° | 70.7% / 70.4% | 78.3% / 78.7% |
+| 6 | 1346 | 0.023 / 2.04 m | 0.09 / 6.4° | 56.8% / 56.5% | 65.0% / 65.1% |
+| 7 | 1315 | 0.086 / 3.93 m | 0.18 / 15.1° | 40.5% / 40.1% | 51.3% / 51.1% |
+| 8 | 719 | 0.241 / 6.70 m | 0.31 / 38.3° | 27.7% / 26.7% | 38.0% / 38.2% |
+| All | 4268 | 0.042 / 3.36 m | 0.11 / 12.5° | 49.8% / 49.3% | 59.0% / 59.1% |
+
+The wide tails are on queries onnxruntime already gets wrong: 97% of the 587 queries whose NPU and onnxruntime poses
+differ by more than 1 m are more than 1 m or 10° off in onnxruntime too. fp16 moves the solver's answer on
+ill-conditioned queries, not on good ones.
 
 ## Changes
 
@@ -150,27 +213,29 @@ The RKNN model runs in fp16 (largest value 65504). Two exact fixes at export mak
 
 ### Graph rewrites (speed, exact in fp32)
 
-| Rewrite | Why | Saving |
+| Rewrite | Why | Saving (VO) |
 | --- | --- | --- |
 | Encoder RoPE in the channel layout: the qkv projection also outputs rotate_half(q) and rotate_half(k), with cos/sin tables tiled over the heads (cos 1, sin 0 on prefix tokens) and the attention scale folded in | q and k reach the attention layout through free reshapes, as v already did; before, each block paid about 8 ms of reshapes plus RoPE slicing | about 240 ms |
 | Patch embedding on the stacked frames, as a 4×4 stride-4 space-to-depth convolution (one-hot weights), then a 4×4 stride-4 projection | RKNN ran the 16×16 stride-16 convolution at 9% MAC usage, and unstacking the frames before it was a CPU transpose | about 75 ms, measured together with block 0's RoPE in the channel layout |
 | Frame block: q and k as (frames × heads, head dim, 1, tokens), the per-head qk LayerNorm over that channel axis, rotate_half as a 1×1 convolution | RKNN otherwise moved q and k through two more layouts every loop step | about 45 ms |
 
-Every export is checked against the unmodified model in onnxruntime (largest error about 1e-4).
+Every export is checked against the unmodified model in onnxruntime (largest error about 1e-4 for VO, 2e-4 to 6e-4
+for the localization rest models with random poses and focal lengths).
 
 ### Split into encoder and rest
 
-`export_static_onnx.py --part encoder` exports (a), `--part rest` exports (b) + (c) on the encoder's tokens. In
-onnxruntime, the per-frame encoder five times then the rest gives the full model's outputs exactly. The one-frame
-encoder needs `convert_rknn.py --disable-rules bypass_two_transpose swap_transpose_concat` (the converter crashes
-otherwise).
+`export_static_onnx.py --part encoder` exports (a), `--part rest` exports (b) + (c) on the encoder's tokens, and
+`--part conditioned-rest` exports (b) + (c) on the full input of (b), with the pose embedding added on the host. In
+onnxruntime, the per-frame encoder then the rest gives the full model's outputs: exactly for VO, and within 1.2e-4 of
+`vggtmu.onnx` on 20 real localization queries per N. The one-frame encoder needs
+`convert_rknn.py --disable-rules bypass_two_transpose swap_transpose_concat` (the converter crashes otherwise).
 
 Tried without gain: `enable_flash_attention` (no change); computing block 0's row maximum with MaxPool on the NPU
 instead of ReduceMax on the CPU (slower overall).
 
-## Quantization (int8)
+### Quantization (int8)
 
-Calibration: 24 real 5-frame windows from 4 sequences. Accuracy on 24 other windows.
+Calibration: 24 real 5-frame VO windows from 4 sequences. Accuracy on 24 other windows.
 
 | Variant | Time | Scale error, median | Usable |
 | --- | --- | --- | --- |
@@ -183,24 +248,10 @@ The fp16 reference in the MLP-only row is 821 ms in that session, against 807 ms
 would also need a matmul-heavy profile to pay off; here most of the time is attention, normalization and layout ops
 that int8 does not speed up.
 
-## Accuracy
-
-NPU outputs vs onnxruntime fp32 on 24 held-out windows (6 per sequence, 4 sequences), poses from vggt-mu's solver.
-Translation error is the largest per-frame error in each window, relative to the window's travel.
-
-| Model | Scale error median (max) | Translation error / travel, median (max) |
-| --- | --- | --- |
-| fp16, first working export | 0.70% (4.6%) | 1.35% (3.6%) |
-| fp16, graph rewrites | 0.95% (3.5%) | 1.36% (3.2%) |
-| fp16, split (encoder per frame, then rest) | 1.13% (3.6%) | 1.28% (3.1%) |
-| int8, MLP matmuls only | 29% (125%) | 27% (97%) |
-
-A single window does not separate the fp16 models: on the reference window the rewritten model's scale was off by
-2.4% and the original's by 0.4%, while over 24 windows they are the same.
-
 ## Reproduce
 
-The split models are in the repo, `vggt_rk3588/models/` (git-lfs). To rebuild and rerun, see
-`vggt_rk3588/README.md`: `export_static_onnx.py --part encoder|rest` (host, vggt-mu env) → `convert_rknn.py` (host,
-rknn-toolkit2) → `benchmark_split_npu.py` (board) → `compare_poses.py` (host). The one-model path uses
-`export_static_onnx.py` and `benchmark_npu.py`.
+The VO split models are in the repo, `vggt_rk3588/models/` (git-lfs). To rebuild and rerun, see
+`vggt_rk3588/README.md`: `export_static_onnx.py --part encoder|rest|conditioned-rest` (host, vggt-mu env) →
+`convert_rknn.py` (host, rknn-toolkit2) → `benchmark_split_npu.py` (board) → `compare_poses.py` (host). The one-model
+path uses `export_static_onnx.py` and `benchmark_npu.py`. The 256×224 localization models and the localization run's
+scripts (query recording, the board script, the replay through `evaluate_pair`) are not in the repo.
