@@ -42,15 +42,15 @@ localization windows. RK3588 time and accuracy per variant: [VGGT-μ on the RK35
 ### (1) Full model: all images together
 
 ```mermaid
-flowchart TB
-    IMG["N images: R map + 1 query"] --> ENC["DINOv3 encoder per image, + special tokens"]
-    COND["map: pose + focal, query: focal only"] -->|"embedding, added"| ENC
+flowchart LR
+    IMG["N images<br/>R map + 1 query"] --> ENC["DINOv3 encoder<br/>+ special tokens"]
+    COND["pose + focal embedding<br/>query: focal only"] --> ENC
     ENC --> FB
-    subgraph LOOP["loop, steps i = 1 … S (default S = 12; trained with 8–16)"]
-        FB["frame block: attention within each image"] --> GB["global block: attention across all N images"]
-        GB -->|"next step, same weights"| FB
+    subgraph LOOP["loop: S steps, default 12"]
+        FB["frame block<br/>within each image"] --> GB["global block<br/>across all N images"]
+        GB -->|"next step,<br/>same weights"| FB
     end
-    GB -->|"after step S"| OUT["camera, relative-pose and scale heads → solver with map poses fixed → query pose"]
+    GB -->|"after step S"| OUT["heads → solver<br/>→ query pose"]
 ```
 
 - **The loop steps reuse one pair of blocks.** Each step `i` is told its interval `(tᵢ, tᵢ₊₁)` of a path from 0 to 1
@@ -67,15 +67,14 @@ the global block's keys and values: the map cache. A query then runs the same lo
 ```mermaid
 flowchart TB
     subgraph MAP["map side: once per set of map images"]
-        MIN["R map images + pose and focal embedding → DINOv3 encoder"] --> MLOOP["loop, S steps: frame block → global block across the R map images"]
-        MLOOP -->|"keep at every step"| CACHE[("map cache: global-block keys and values × S, camera-head keys, values and features")]
+        direction LR
+        MIN["R map images<br/>+ pose, focal"] --> MENC["DINOv3<br/>encoder"] --> MLOOP["loop, S steps<br/>across the R images"] -->|"keep keys, values<br/>at every step"| CACHE[("map cache")]
     end
     subgraph QUERY["query side: once per query"]
-        QIN["1 query image (+ focal embedding) → DINOv3 encoder"] --> QLOOP["loop, S steps: frame block → global block, the query attends to itself and to step i's cache"]
-        QLOOP --> QOUT["camera and relative-pose heads: R edges query → map → fused with the map poses → query pose"]
+        direction LR
+        QIN["1 query image<br/>(+ focal)"] --> QENC["DINOv3<br/>encoder"] --> QLOOP["loop, S steps<br/>step i reads cache i"] --> QHEAD["heads: R edges<br/>query → map"] --> FUSE["fuse with<br/>map poses<br/>→ query pose"]
     end
-    CACHE -.->|"read only"| QLOOP
-    CACHE -.-> QOUT
+    MAP -.->|"map cache, read only"| QUERY
 ```
 
 - **Information flows one way:** the query reads the map images' tokens, but the map images never see the query.
