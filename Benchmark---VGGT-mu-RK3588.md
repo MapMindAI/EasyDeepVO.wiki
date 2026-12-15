@@ -215,6 +215,8 @@ runs; cells vary by up to about 100 ms). Accuracy is on the 4268 benchmark queri
 Full model: encode the query, then the conditioned rest with the map tokens buffered. Map cache: encode the query, then
 the query model, with the cache reused.
 
+![Accuracy vs time per query, and time vs loop steps](images/vggtmu_rk3588_loop_steps.png)
+
 | Steps | Full model, R = 4 / 5 / 6 / 7 map images | Map cache, R = 4 / 5 / 6 / 7 | Cache model, R = 4 / 7 |
 | ---: | --- | --- | --- |
 | 8 | 648 / 815 / 980 / 1173 ms | 314 / 345 / 378 / 412 ms | 417 / 1065 ms |
