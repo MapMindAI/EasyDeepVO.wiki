@@ -30,6 +30,8 @@ order.
 
 - **Model:** the full model in PyTorch fp32, 224×256 input, 12 loop steps, with the map images' poses and all focal
   lengths given, as in [VGGT-μ Localization](Benchmark---VGGT-mu-Localization#with-map-poses-and-focal-lengths).
+- **Map images per query:** 5 for every strategy, plus the query itself. They are picked from the whole map: 1043
+  images in office map A, 3492 in office map B, 1300 in the garden map.
 - **Prior:** the ground-truth pose moved by exactly 1 m horizontally, in a random direction, and turned by 15° in yaw.
   It only picks the map images; the model never gets it.
 - **Data:** every 5th query of seven query/map pairs, 711 queries: three laps of an indoor office against two office
@@ -56,6 +58,24 @@ The references get no prior, so they are not a like-for-like comparison:
 | `surround` | the most covisible image, then the ones farthest apart that still share enough points: wide baselines |
 | `retrieval_near` | most similar image (DINOv3 class token) within 3 m and 60° of the prior, spaced |
 | `retrieval` | most similar image in the whole map, spaced; uses no prior |
+
+The four strategies based on shared map points (`covisible`, `covisible_spaced`, `coverage`, `surround`) use every COLMAP
+point the prior view should see within 20 m, not a fixed number. The model never gets the points.
+
+### How retrieval works
+
+`retrieval` and `retrieval_near` compare one descriptor per image, from VGGT-μ's own encoder; there is no separate
+retrieval model.
+
+1. **Descriptor:** the class token of VGGT-μ's DINOv3 encoder on the 224×256 image, scaled to unit length.
+2. **Score:** cosine similarity between the query and every map image, by brute force.
+3. **Pick 5:** from the most similar down, skipping images within 0.5 m and 15° of one already picked. If fewer than 5
+   are left, the skipped ones fill up.
+
+`retrieval` searches the whole map, `retrieval_near` only the images within 3 m and 60° of the prior. Nothing checks
+the retrieved images geometrically, and the class token is a general-purpose descriptor, not trained for place
+recognition, so a dedicated retrieval model might do better without a prior. The localizer's map images come from its
+own, separate retrieval (2–8 per query).
 
 ## Map image nearby (533 queries)
 
