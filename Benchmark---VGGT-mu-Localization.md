@@ -33,6 +33,68 @@ The reference poses are:
   the width, is worst (18.3% within 1 m / 10°). 224×256 is best overall at about 0.47 s per query. 272×320 keeps
   the full frame unchanged and is about as good, but takes about 0.79 s.
 
+## Model structure
+
+VGGT-μ encodes each image, then refines all images' tokens together by running **the same two attention blocks
+repeatedly** (the loop), and reads poses off the result. The image counts and sizes below are for this benchmark's
+localization windows. RK3588 time and accuracy per variant: [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588).
+
+### (1) Full model: all images together
+
+```mermaid
+flowchart LR
+    IMG["N images<br/>R map + 1 query"] --> ENC["DINOv3 encoder<br/>per image"]
+    COND["pose + focal embedding<br/>map: pose and focal<br/>query: focal only"] --> IN
+    ENC --> IN["tokens per image<br/>special + patch tokens"]
+    subgraph LOOP["Loop: steps i = 1 … S (S = 12 by default, 8–16 in training)"]
+        direction TB
+        FB["frame block<br/>attention within each image"] --> GB["global block<br/>attention across all N images"]
+        GB -->|"next step,<br/>same weights"| FB
+    end
+    IN --> FB
+    GB -->|"after step S"| HEADS["camera head → relative-pose head<br/>an edge for every image pair<br/>+ scale head"]
+    HEADS --> SOLVE["solver, map poses fixed<br/>→ query pose"]
+```
+
+- **The loop steps reuse one pair of blocks.** Each step `i` is told its interval `(tᵢ, tᵢ₊₁)` of a path from 0 to 1
+  (`linspace(0, 1, S)`), and gates its update by it. Changing S re-slices the same path finer or coarser; it adds
+  no weights. Time grows linearly with S (every step attends across all N images); accuracy rises with S and
+  flattens past 12.
+- **Every image sees every other image** in the global block at every step, including map images seeing the query.
+
+### (2) Map cache + query: map images once, each query alone
+
+vggt-mu's `VGGTMu.query` splits the loop in two. The map images run the loop once and leave behind, at every step,
+the global block's keys and values: the map cache. A query then runs the same loop alone, attending to that cache.
+
+```mermaid
+flowchart LR
+    subgraph MAP["Map side: once per set of map images"]
+        direction TB
+        MIMG["R map images<br/>+ pose and focal embedding"] --> MENC["DINOv3 encoder"]
+        MENC --> MLOOP["loop, S steps<br/>frame block → global block<br/>across the R map images"]
+        MLOOP --> CACHE[("map cache<br/>global-block keys and values<br/>for each of the S steps<br/>+ camera-head keys, values<br/>and per-image features")]
+    end
+    subgraph QUERY["Query side: once per query"]
+        direction TB
+        QIMG["1 query image<br/>(+ focal embedding)"] --> QENC["DINOv3 encoder"]
+        QENC --> QLOOP["loop, S steps<br/>frame block → global block<br/>query attends to itself<br/>and to step i's cache"]
+        QLOOP --> QHEAD["camera head<br/>→ relative-pose head<br/>R edges query → map"]
+        QHEAD --> FUSE["fuse the edges<br/>with the map poses<br/>→ query pose"]
+    end
+    CACHE -.->|"step i keys and values"| QLOOP
+    CACHE -.->|"head keys, values, features"| QHEAD
+```
+
+- **Information flows one way:** the query reads the map images' tokens, but the map images never see the query.
+  That is why it is less accurate than the full model (41.8% vs 49.8% within 0.25 m / 2° at S = 12, with the query's
+  focal length).
+- **The cache has to match S:** it holds one set of keys and values per loop step, so a cache built with S steps only
+  serves queries run with S steps.
+- **It pays off only when the cache is reused:** a query then costs its encoder and one image's loop (420–550 ms on
+  the RK3588 for 4–7 map images, against 900–1700 ms for the full model). Building the cache costs about as much as
+  the full model.
+
 ## With map poses and focal lengths
 
 vggt-mu can also take known poses and focal lengths as input (`--conditioning poses+focals`). The map images' poses
