@@ -23,14 +23,17 @@ GTX 1650 Ti).
 - **Recommendation: `nearest_spaced`.** It ties with `nearest` on recall, has a lower median error in the office
   (2.8 cm vs 3.6 cm), and does better when no map image is nearby (15.2% vs 9.6%).
 
-Only one prior error (1 m / 15°) and one number of map images (5) were tested. A larger prior error could change the
-order.
+- **A sixth image changes little.** A sixth map image is worth at most 3 points. The last query's image without its
+  pose adds 4–5 points when no map image is nearby. Giving it the pose just estimated for it costs 7–12 points in the
+  garden: see [below](#a-sixth-image-map-image-or-last-query).
+
+Only one prior error (1 m / 15°) was tested, and only 5 or 6 map images. A larger prior error could change the order.
 
 ## Setup
 
 - **Model:** the full model in PyTorch fp32, 224×256 input, 12 loop steps, with the map images' poses and all focal
   lengths given, as in [VGGT-μ Localization](Benchmark---VGGT-mu-Localization#with-map-poses-and-focal-lengths).
-- **Map images per query:** 5 for every strategy, plus the query itself. They are picked from the whole map: 1043
+- **Map images per query:** 5 for every strategy, plus the query itself, except in the [sixth-image comparison](#a-sixth-image-map-image-or-last-query). They are picked from the whole map: 1043
   images in office map A, 3492 in office map B, 1300 in the garden map.
 - **Prior:** the ground-truth pose moved by exactly 1 m horizontally, in a random direction, and turned by 15° in yaw.
   It only picks the map images; the model never gets it.
@@ -135,6 +138,46 @@ Mostly laps 2 and 3 on map A, which they cross in the opposite direction.
 | VGGT-μ, localizer's map images | 12.9% | 24.2% | **31.5%** |
 | Localizer | 1.7% | 2.2% | 2.2% |
 
+## A sixth image: map image or last query
+
+The three best strategies again, on the same 711 queries, with one more image next to the 5 map images:
+
+- **6 map images:** the strategy picks one more.
+- **5 + last query, no pose:** the last query's image, with its focal length but without a pose.
+- **5 + last query, estimated pose:** the same image, with the pose VGGT-μ just estimated for it in this same setup given
+  as known. Every query of the session is localized in order, so errors can carry over.
+
+The last query is the most recent one at least 0.5 m or 15° away, so that the two images are not nearly the same:
+typically 2 images back in the office and 3 in the garden, about 0.7 m. That distance is measured on the ground truth,
+standing in for odometry.
+
+![Queries localized within 0.25 m and 2° with a sixth image, for three strategies: office and garden with a map image nearby, office without](images/vggtmu_map_frame_selection_last_query.png)
+
+Change in recall within 0.25 m / 2° against 5 map images, in points, with a 95% interval from resampling blocks of
+consecutive queries:
+
+| | | Office, map image nearby (292) | Garden night (241) | Office, no map image nearby (178) |
+| --- | --- | ---: | ---: | ---: |
+| 6 map images | `nearest` | 0.0 | −1.7 [−5.2, +1.2] | 0.0 [−1.6, +1.7] |
+| | `nearest_spaced` | +0.7 [0.0, +1.7] | 0.0 [−2.2, +2.4] | +2.2 [−0.6, +5.8] |
+| | `retrieval_near` | 0.0 | +2.9 [0.0, +6.6] | +2.8 [−0.5, +6.6] |
+| 5 + last query, no pose | `nearest` | −1.0 [−2.7, 0.0] | +1.7 [−1.6, +4.8] | **+4.5 [+1.0, +9.8]** |
+| | `nearest_spaced` | 0.0 | +2.5 [−0.8, +6.0] | +3.9 [0.0, +8.6] |
+| | `retrieval_near` | 0.0 | −0.4 [−3.7, +3.0] | **+5.1 [+1.2, +9.8]** |
+| 5 + last query, estimated pose | `nearest` | −0.3 [−1.6, +0.7] | **−12.0 [−19.0, −6.0]** | +3.9 [0.0, +8.3] |
+| | `nearest_spaced` | 0.0 [−1.5, +1.3] | **−7.1 [−12.9, −1.7]** | −1.7 [−7.2, +3.8] |
+| | `retrieval_near` | −0.7 [−2.3, 0.0] | **−6.6 [−12.9, −0.4]** | −1.7 [−5.9, +2.5] |
+
+Bold: the interval excludes zero.
+
+- **Office, map image nearby:** nothing to gain, 5 map images already localize 99%.
+- **Last query without its pose** is the safest use of a sixth image: no clear loss anywhere, and 4–5 points more when no
+  map image is nearby.
+- **Last query with its estimated pose** is only as good as that estimate. The model takes the pose as exact, so a wrong
+  one drags the next query along. In the garden, where the result 5 queries earlier was off by more than 0.5 m or 5°,
+  this setup localizes 1–4% of the queries, 5 map images alone 11–13%. Passing the pose on only when it is trusted
+  (by the model's confidence, for example) was not tested.
+
 ## Reproduce
 
 ```bash
@@ -142,5 +185,13 @@ export PYTHONPATH=/path/to/vggt-mu/src
 python vggt_mu/benchmark_map_selection.py --data-root /path/to/map_selection_data
 ```
 
-It writes `results.csv` (picked map images, pose and errors per query and strategy) and `summary.md` to
+The sixth-image comparison, into its own folder:
+
+```bash
+best="--strategies nearest nearest_spaced retrieval_near --output-dir output/vggt_mu_map_selection_previous_query"
+python vggt_mu/benchmark_map_selection.py $best --counts 5 --previous-query image pose
+python vggt_mu/benchmark_map_selection.py $best --counts 6
+```
+
+The first command writes `results.csv` (picked map images, pose and errors per query and strategy) and `summary.md` to
 `output/vggt_mu_map_selection/`. The dataset layout is in the script's docstring.
