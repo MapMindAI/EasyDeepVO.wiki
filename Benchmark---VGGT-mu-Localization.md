@@ -42,15 +42,22 @@ localization windows. RK3588 time and accuracy per variant: [VGGT-μ on the RK35
 ### (1) Full model: all images together
 
 ```mermaid
-flowchart LR
-    IMG["N images<br/>R map + 1 query"] --> ENC["DINOv3 encoder<br/>+ special tokens"]
-    COND["pose + focal embedding<br/>query: focal only"] --> ENC
-    ENC --> FB
-    subgraph LOOP["loop: S steps, default 12"]
-        FB["frame block<br/>within each image"] --> GB["global block<br/>across all N images"]
-        GB -->|"next step,<br/>same weights"| FB
+flowchart TB
+    subgraph INPUT["input: once per query"]
+        direction LR
+        IMG["N images<br/>R map + 1 query"] --> ENC["DINOv3 encoder<br/>+ special tokens"]
+        COND["pose + focal embedding<br/>query: focal only"] --> ENC
     end
-    GB -->|"after step S"| OUT["heads → solver<br/>→ query pose"]
+    subgraph LOOP["loop: S steps (default 12), the same two blocks every step"]
+        direction LR
+        FB["frame block<br/>attention within each image"] --> GB["global block<br/>attention across all N images"]
+        GB -->|"next step"| FB
+    end
+    subgraph OUTPUT["after step S"]
+        direction LR
+        HEADS["camera, relative-pose<br/>and scale heads"] --> SOLVE["solver, map poses fixed<br/>→ query pose"]
+    end
+    INPUT --> LOOP --> OUTPUT
 ```
 
 - **The loop steps reuse one pair of blocks.** Each step `i` is told its interval `(tᵢ, tᵢ₊₁)` of a path from 0 to 1
