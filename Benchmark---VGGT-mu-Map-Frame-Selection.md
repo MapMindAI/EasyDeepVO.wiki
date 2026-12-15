@@ -2,9 +2,9 @@
 
 [VGGT-μ](https://github.com/davnords/vggt-mu) localizes a query image together with a few map images of known pose.
 Which map images should it get, if a rough pose of the query (the prior) is already known? This page compares nine
-ways to pick them, on the same queries. Script: `vggt_mu/benchmark_map_selection.py`, strategies:
-`vggt_mu/map_frame_selection.py` ([PR #20](https://github.com/MapMindAI/EasyDeepVO/pull/20); run date 2026-12-15,
-GTX 1650 Ti).
+ways to pick them, on the same queries, and what the last query's image adds. Script:
+`vggt_mu/benchmark_map_selection.py`, strategies: `vggt_mu/map_frame_selection.py`
+([PR #20](https://github.com/MapMindAI/EasyDeepVO/pull/20); run date 2026-12-15, GTX 1650 Ti).
 
 ![Queries localized within 0.25 m and 2° per selection strategy: office and garden with a map image nearby, office without](images/vggtmu_map_frame_selection.png)
 
@@ -18,23 +18,26 @@ GTX 1650 Ti).
 - **The prior is worth a lot.** Image similarity over the whole map (`retrieval`) is 22 points behind `nearest`.
 - **With no map image nearby the order flips:** `coverage` and `surround` reach 21.9%, `nearest` 9.6%. Most of these
   queries fail whatever the choice.
-- **No strategy fixes the garden at night.** The median rotation error stays at 55–70° for every strategy, worse than
-  the 15° of the prior itself.
+- **No strategy fixes the garden at night.** With 5 map images the median rotation error stays at 55–70° for every
+  strategy, worse than the 15° of the prior itself. The last query lowers it (15–52°), but recall stays below 18%.
 - **Recommendation: `nearest_spaced`.** It ties with `nearest` on recall, has a lower median error in the office
   (2.8 cm vs 3.6 cm), and does better when no map image is nearby (15.2% vs 9.6%).
+- **Swapping the fifth map image for the last query's image (no pose) makes little difference:** `nearest_spaced` goes
+  from 60.8% to 62.3%, within the noise.
+- **One additional image changes little.** A sixth map image is worth at most 3 points. The last query's image without
+  its pose adds 4–5 points when no map image is nearby. Giving it the pose just estimated for it costs 7–12 points in the
+  garden: see [below](#one-additional-image-map-image-or-last-query).
 
-- **A sixth image changes little.** A sixth map image is worth at most 3 points. The last query's image without its
-  pose adds 4–5 points when no map image is nearby. Giving it the pose just estimated for it costs 7–12 points in the
-  garden: see [below](#a-sixth-image-map-image-or-last-query).
-
-Only one prior error (1 m / 15°) was tested, and only 5 or 6 map images. A larger prior error could change the order.
+Only one prior error (1 m / 15°) was tested, and only 4 to 6 map images. A larger prior error could change the order.
 
 ## Setup
 
 - **Model:** the full model in PyTorch fp32, 224×256 input, 12 loop steps, with the map images' poses and all focal
   lengths given, as in [VGGT-μ Localization](Benchmark---VGGT-mu-Localization#with-map-poses-and-focal-lengths).
-- **Map images per query:** 5 for every strategy, plus the query itself, except in the [sixth-image comparison](#a-sixth-image-map-image-or-last-query). They are picked from the whole map: 1043
-  images in office map A, 3492 in office map B, 1300 in the garden map.
+- **Map images per query:** 5 for every strategy, plus the query itself. The rows named *4 + last query* replace
+  the fifth with the last query's image, given without a pose: the most recent one at least 0.5 m or 15° away. A sixth
+  image is tested in [One additional image](#one-additional-image-map-image-or-last-query). Map
+  images are picked from the whole map: 1043 images in office map A, 3492 in office map B, 1300 in the garden map.
 - **Prior:** the ground-truth pose moved by exactly 1 m horizontally, in a random direction, and turned by 15° in yaw.
   It only picks the map images; the model never gets it.
 - **Data:** every 5th query of seven query/map pairs, 711 queries: three laps of an indoor office against two office
@@ -87,8 +90,11 @@ consecutive queries.
 
 | | < 0.25 m, 2° | vs `nearest` | < 0.5 m, 5° | < 1 m, 10° | Median error, office | Median error, garden |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `nearest` | **61.4%** | – | 64.5% | 68.7% | 0.036 m / 0.30° | **0.838 m** / 70.1° |
-| `nearest_spaced` | 60.8% | −0.6 [−2.2, +1.3] | **64.7%** | **69.2%** | 0.028 m / 0.27° | 0.952 m / 68.6° |
+| `nearest_spaced`, 4 + last query | **62.3%** | +0.9 [−0.5, +2.5] | 64.7% | 69.4% | 0.029 m / 0.26° | 1.033 m / 37.2° |
+| `nearest` | 61.4% | – | 64.5% | 68.7% | 0.036 m / 0.30° | **0.838 m** / 70.1° |
+| `nearest_spaced` | 60.8% | −0.6 [−2.2, +1.3] | 64.7% | 69.2% | 0.028 m / 0.27° | 0.952 m / 68.6° |
+| `retrieval_near`, 4 + last query | 60.6% | −0.8 [−2.9, +1.2] | 64.4% | 67.2% | 0.030 m / 0.22° | 1.457 m / 52.2° |
+| `nearest`, 4 + last query | 60.4% | −0.9 [−3.1, +1.1] | **66.4%** | **71.5%** | 0.045 m / 0.31° | 0.861 m / **15.4°** |
 | `retrieval_near` | 59.8% | −1.5 [−3.7, +0.2] | 64.2% | 66.6% | 0.030 m / 0.23° | 1.462 m / 69.6° |
 | `random` | 59.7% | −1.7 [−3.0, −0.6] | 61.9% | 66.0% | 0.038 m / 0.30° | 1.543 m / 57.3° |
 | `surround` | 55.9% | −5.4 [−7.9, −3.1] | 58.7% | 61.0% | 0.056 m / 0.33° | 2.042 m / 62.0° |
@@ -101,13 +107,20 @@ consecutive queries.
 
 The localizer fails on more than half of the garden queries, so it has no median error there.
 
+Against the same strategy with 5 map images, the last query changes `nearest_spaced` by +1.5 [−0.4, +3.3] and
+`retrieval_near` by +0.8 [−0.9, +2.6] points. With `nearest` it costs 2.7 [0.6, 5.1] points in the office. 4 map images
+without the last query already do as well as 5 (`nearest_spaced`: 61.9%), so the fifth image hardly matters here.
+
 Recall within 0.25 m / 2° per pair:
 
 | | Office lap 2, map A | Office lap 2, map B | Office lap 3, map B | Office lap 5, map A | Office lap 5, map B | Garden night |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Queries | 12 | 111 | 63 | 50 | 56 | 241 |
-| `nearest` | 83.3% | **100.0%** | 98.4% | **100.0%** | **100.0%** | **15.8%** |
+| `nearest_spaced`, 4 + last query | 83.3% | **100.0%** | 98.4% | **100.0%** | **100.0%** | **17.8%** |
+| `nearest` | 83.3% | **100.0%** | 98.4% | **100.0%** | **100.0%** | 15.8% |
 | `nearest_spaced` | **91.7%** | 99.1% | 98.4% | **100.0%** | **100.0%** | 14.5% |
+| `retrieval_near`, 4 + last query | 83.3% | 99.1% | **100.0%** | **100.0%** | **100.0%** | 14.1% |
+| `nearest`, 4 + last query | 83.3% | 97.3% | 98.4% | 98.0% | 92.9% | 17.0% |
 | `retrieval_near` | 83.3% | **100.0%** | **100.0%** | **100.0%** | **100.0%** | 12.0% |
 | `random` | 83.3% | 99.1% | 98.4% | **100.0%** | **100.0%** | 12.4% |
 | `surround` | 41.7% | 92.8% | 92.1% | **100.0%** | **100.0%** | 10.8% |
@@ -129,8 +142,11 @@ Mostly laps 2 and 3 on map A, which they cross in the opposite direction.
 | `coverage` | **21.9%** | **28.1%** | 30.3% |
 | `surround` | **21.9%** | 27.5% | 28.1% |
 | `covisible_spaced` | 20.2% | 27.0% | 27.5% |
+| `retrieval_near`, 4 + last query | 19.1% | 24.2% | 28.1% |
+| `nearest_spaced`, 4 + last query | 18.5% | 24.7% | 28.7% |
 | `nearest_spaced` | 15.2% | 21.9% | 26.4% |
 | `retrieval_near` | 14.6% | 21.9% | 27.0% |
+| `nearest`, 4 + last query | 12.9% | 20.2% | 24.2% |
 | `covisible` | 11.8% | 24.2% | 29.8% |
 | `retrieval` | 11.8% | 18.0% | 25.8% |
 | `random` | 10.7% | 16.3% | 22.5% |
@@ -138,7 +154,10 @@ Mostly laps 2 and 3 on map A, which they cross in the opposite direction.
 | VGGT-μ, localizer's map images | 12.9% | 24.2% | **31.5%** |
 | Localizer | 1.7% | 2.2% | 2.2% |
 
-## A sixth image: map image or last query
+Replacing the fifth map image with the last query adds 3–5 points here, not clearly more than noise (`retrieval_near`:
++4.5 [−0.7, +10.2]). Against 4 map images without it, the last query adds 4–6 points.
+
+## One additional image: map image or last query
 
 The three best strategies again, on the same 711 queries, with one more image next to the 5 map images:
 
@@ -151,7 +170,7 @@ The last query is the most recent one at least 0.5 m or 15° away, so that the t
 typically 2 images back in the office and 3 in the garden, about 0.7 m. That distance is measured on the ground truth,
 standing in for odometry.
 
-![Queries localized within 0.25 m and 2° with a sixth image, for three strategies: office and garden with a map image nearby, office without](images/vggtmu_map_frame_selection_last_query.png)
+![Queries localized within 0.25 m and 2° with one additional image, for three strategies: office and garden with a map image nearby, office without](images/vggtmu_map_frame_selection_last_query.png)
 
 Change in recall within 0.25 m / 2° against 5 map images, in points, with a 95% interval from resampling blocks of
 consecutive queries:
@@ -171,8 +190,8 @@ consecutive queries:
 Bold: the interval excludes zero.
 
 - **Office, map image nearby:** nothing to gain, 5 map images already localize 99%.
-- **Last query without its pose** is the safest use of a sixth image: no clear loss anywhere, and 4–5 points more when no
-  map image is nearby.
+- **Last query without its pose** is the safest use of an additional image: no clear loss anywhere, and 4–5 points more
+  when no map image is nearby.
 - **Last query with its estimated pose** is only as good as that estimate. The model takes the pose as exact, so a wrong
   one drags the next query along. In the garden, where the result 5 queries earlier was off by more than 0.5 m or 5°,
   this setup localizes 1–4% of the queries, 5 map images alone 11–13%. Passing the pose on only when it is trusted
@@ -185,13 +204,14 @@ export PYTHONPATH=/path/to/vggt-mu/src
 python vggt_mu/benchmark_map_selection.py --data-root /path/to/map_selection_data
 ```
 
-The sixth-image comparison, into its own folder:
+The rows with the last query and the additional-image comparison, into their own folder:
 
 ```bash
 best="--strategies nearest nearest_spaced retrieval_near --output-dir output/vggt_mu_map_selection_previous_query"
+python vggt_mu/benchmark_map_selection.py $best --counts 4 --previous-query image
 python vggt_mu/benchmark_map_selection.py $best --counts 5 --previous-query image pose
 python vggt_mu/benchmark_map_selection.py $best --counts 6
 ```
 
-The first command writes `results.csv` (picked map images, pose and errors per query and strategy) and `summary.md` to
-`output/vggt_mu_map_selection/`. The dataset layout is in the script's docstring.
+Every run writes `results.csv` (picked map images, pose and errors per query and strategy) and `summary.md` to
+its output folder, `output/vggt_mu_map_selection/` by default. The dataset layout is in the script's docstring.
