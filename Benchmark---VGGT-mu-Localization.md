@@ -42,12 +42,12 @@ localization windows. RK3588 time and accuracy per variant: [VGGT-μ on the RK35
 ### (1) Full model: all images together
 
 ```mermaid
-flowchart LR
+flowchart TB
     IMG["N images<br/>R map + 1 query"] --> ENC["DINOv3 encoder<br/>per image"]
     COND["pose + focal embedding<br/>map: pose and focal<br/>query: focal only"] --> IN
     ENC --> IN["tokens per image<br/>special + patch tokens"]
     subgraph LOOP["Loop: steps i = 1 … S (S = 12 by default, 8–16 in training)"]
-        direction TB
+        direction LR
         FB["frame block<br/>attention within each image"] --> GB["global block<br/>attention across all N images"]
         GB -->|"next step,<br/>same weights"| FB
     end
@@ -68,7 +68,7 @@ vggt-mu's `VGGTMu.query` splits the loop in two. The map images run the loop onc
 the global block's keys and values: the map cache. A query then runs the same loop alone, attending to that cache.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph MAP["Map side: once per set of map images"]
         direction TB
         MIMG["R map images<br/>+ pose and focal embedding"] --> MENC["DINOv3 encoder"]
