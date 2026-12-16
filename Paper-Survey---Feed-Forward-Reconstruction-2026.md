@@ -113,6 +113,12 @@ included as earlier baselines.
 > (checked 2026-12-16). The H100 times are coarse estimates, not measurements: use them to compare orders of
 > magnitude, not close calls. See [how they were estimated](#inference-time-estimates).
 
+![Estimated inference time per frame vs accuracy: TDX pose AUC@5° and SLAM mean rank, by category](images/feedforward_recon_speed_accuracy.png)
+
+On TDX, three models give the best accuracy for their estimated time: VGGT-μ (fastest), VGGT-Ω, and LoopMap. On SLAM
+they are VGGT-μ, the two hybrid systems Map2SLAM and AMB3R-SLAM, and LoopMap K=4. The time ranges overlap, so small
+horizontal gaps mean little. LoopMap K=32 and Solv3R have no mean rank, so they are missing from the SLAM chart.
+
 ### TDX benchmark
 
 Sets of 2–128 views from 23 datasets. Pose AUC and inliers are in %, higher is better; ATE, ray error and time are
