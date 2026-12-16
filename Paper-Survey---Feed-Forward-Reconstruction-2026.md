@@ -42,9 +42,10 @@ They differ mainly in how the aggregator runs, and in what happens after it.
 | **Streaming**: compressed context | **LingBot-Map** | Keep compact context tokens of past frames |
 | **Streaming**: recurrent memory | CUT3R, TTT3R, **HorizonStream** | Continuously update a persistent latent memory |
 | **Streaming**: revisable memory | **LingBot-Map 2.0** | Reconsolidate past spatial memory |
+| **Streaming**: with a SLAM backend | **Map2SLAM** | Streaming model with loop closure and a pose graph that can revise it |
 | **Intermediate refinement** | **AMB3R** | Refine latent features in 3D voxel space |
 | **Post-refinement** | **EPO**, **GLUEMAP** | Explicit geometric optimization |
-| **Hybrid SLAM system** | **Map2SLAM**, **AMB3R-SLAM** | Learned front end with a SLAM backend that can revise it |
+| **Refinement**: SLAM backend | **AMB3R-SLAM** | Learned front end with a hierarchical backend that can revise it |
 
 Iterative and streaming models both reuse weights, but for different reasons:
 
@@ -92,8 +93,9 @@ How the loops differ:
 | [LingBot-Map](https://github.com/Robbyant/lingbot-map) ([paper](https://arxiv.org/abs/2604.14141)) | 2026-04 | A geometric context transformer that keeps compact tokens of past frames |
 | [HorizonStream](https://3dagentworld.github.io/horizonstream/) ([paper](https://arxiv.org/abs/2605.23889)) | 2026-05 | A persistent linear-attention state next to the usual local window |
 | [LingBot-Map 2.0](https://github.com/Robbyant/lingbot-map-v2) | 2026-11 (code) | Reconsolidation, a loop-closing step that corrects past drift. The released weights are the streaming base model **without** it |
+| [Map2SLAM](https://robbyant-research.github.io/Map2SLAM) ([paper](https://arxiv.org/abs/2611.11169)) | 2026-11 | Frozen LingBot-Map plus loop retrieval, a pose graph and dense refinement |
 
-### Refinement and SLAM systems
+### Refinement
 
 | Paper | Date | What it adds |
 | --- | --- | --- |
@@ -101,7 +103,6 @@ How the loops differ:
 | [GLUEMAP](https://github.com/colmap/gluemap) ([paper](https://arxiv.org/abs/2605.26103)) | CVPR 2026 | Feed-forward models solve local problems; global SfM assembles them |
 | [EPO](https://arxiv.org/abs/2607.00579), [EPO Revisited](https://mattiadurso.com/epo_revisited/) | 2026-07, 2026-12 | Refine a model's cameras by aligning image edges across views, with no feature matches |
 | [AMB3R-SLAM](https://arxiv.org/abs/2609.19518) | 2026-09 | A light tracking front end and a hierarchical backend, without bundle adjustment |
-| [Map2SLAM](https://robbyant-research.github.io/Map2SLAM) ([paper](https://arxiv.org/abs/2611.11169)) | 2026-11 | Frozen LingBot-Map plus loop retrieval, a pose graph and dense refinement |
 
 ## Accuracy and speed
 
@@ -118,7 +119,7 @@ included as earlier baselines.
 ![SLAM: mean rank over 9 datasets vs estimated inference time per frame (1,000 frames), by category](images/feedforward_recon_slam_cost_accuracy.svg)
 
 On TDX, three models give the best accuracy for their estimated time: VGGT-μ (fastest), VGGT-Ω, and LoopMap. On SLAM
-they are VGGT-μ, the two hybrid systems Map2SLAM and AMB3R-SLAM, and LoopMap K=4. The time ranges overlap, so small
+they are VGGT-μ, the two systems with a SLAM backend (Map2SLAM and AMB3R-SLAM), and LoopMap K=4. The time ranges overlap, so small
 horizontal gaps mean little. LoopMap K=32 and Solv3R have no mean rank, so the SLAM chart
 shows only their time, in a separate strip.
 
@@ -162,10 +163,10 @@ each column.
 | Model | Category | KITTI (m) ↓ | Oxford Spires (m) ↓ | VBR (m) ↓ | TUM RGB-D (cm) ↓ | Bonn (cm) ↓ | LaMAR ↑ | CroCoDL ↑ | ETH3D ↑ | EuRoC ↑ | Mean rank² ↓ | Input resolution | H100 est. ↓ |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
 | VGGT-μ | Iterative | 127.59 | 11.22 | 28.82 | 12.70 | 5.71 | 43.3 | 36.2 | 13.6 | 2.8 | 10.78 | 256×256 | 3–6 |
-| Map2SLAM | Hybrid SLAM | 7.47 | 2.54 | 4.55 | 3.82 | 3.87 | 64.9 | 67.5 | 22.0 | 6.9 | 6.22 | 518×154 | 25–55 |
+| Map2SLAM | Streaming | 7.47 | 2.54 | 4.55 | 3.82 | 3.87 | 64.9 | 67.5 | 22.0 | 6.9 | 6.22 | 518×154 | 25–55 |
 | LingBot-Map 2 | Streaming | 18.77 | 3.58 | 16.54 | 3.69 | 3.75 | 55.3 | 65.3 | 21.4 | 5.9 | 7.67 | 512 | 30–70 |
-| AMB3R-SLAM (VGGT-Ω) | Hybrid SLAM | 19.24 | 1.97 | 9.22 | 4.16 | 2.08 | **88.9** | 88.3 | 31.7 | 14.7 | 5.67 | ~512 | 25–60 |
-| AMB3R-SLAM (DA3) | Hybrid SLAM | 13.44 | 2.43 | 7.26 | 2.29 | 1.28 | 88.2 | 90.8 | 43.9 | 20.4 | 3.89 | ~504 | 30–65 |
+| AMB3R-SLAM (VGGT-Ω) | Refinement | 19.24 | 1.97 | 9.22 | 4.16 | 2.08 | **88.9** | 88.3 | 31.7 | 14.7 | 5.67 | ~512 | 25–60 |
+| AMB3R-SLAM (DA3) | Refinement | 13.44 | 2.43 | 7.26 | 2.29 | 1.28 | 88.2 | 90.8 | 43.9 | 20.4 | 3.89 | ~504 | 30–65 |
 | HorizonStream | Streaming | 17.78 | 15.33 | 25.33 | 3.76 | 6.20 | 65.9 | 64.4 | 5.7 | 0.3 | 9.33 | 518 | 35–70 |
 | π⁴ | Iterative | 153.42 | 3.27 | 27.10 | 4.03 | 4.20 | 63.8 | 86.3 | 51.0 | 24.6 | 7.00 | 512 | 120–350 |
 | Solv3R | Iterative | 113.70 | – | – | 2.49 | 1.46 | – | 65.4 | – | – | – | 504 | 100–250 |
