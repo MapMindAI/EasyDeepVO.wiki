@@ -9,3 +9,7 @@
 - [VGGT-μ Localization](Benchmark---VGGT-mu-Localization)
 - [VGGT-μ Map Frame Selection](Benchmark---VGGT-mu-Map-Frame-Selection)
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588)
+
+**Paper Survey**
+
+- [Feed-Forward Reconstruction (2026)](Paper-Survey---Feed-Forward-Reconstruction-2026)
