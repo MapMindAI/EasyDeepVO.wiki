@@ -31,9 +31,47 @@ steps for the query? Script: `vggt_mu/benchmark_map_features.py`
 
 ## The modified method: groups of 4
 
-Offline, for each keyframe: run it with its 3 nearest spaced neighbours through all 12 steps and store the features of
-every step. Online: take the group of the keyframe nearest to the prior, whole. The query attends to the stored
-features for 12 − m steps while they stay as they are, then all 5 images run the last m steps together.
+Example with m = 4, the best setting:
+
+```mermaid
+flowchart TB
+    subgraph offline["OFFLINE: once per keyframe"]
+        direction TB
+        A["Group of 4 map images:<br/>the keyframe and 3 spaced neighbours,<br/>with poses and focal lengths"] --> B["Encoder"]
+        B --> C["Loop steps 1 to 8<br/>on the 4 map images"]
+        C --> D[("Stored per group:<br/>map keys and values of steps 1 to 8,<br/>map features after step 8")]
+    end
+    subgraph online["ONLINE: for each query"]
+        direction TB
+        P["Rough prior pose"] --> G["Take the group of the<br/>nearest keyframe"]
+        Q["Query image"] --> E["Encoder"]
+        E --> F["Loop steps 1 to 8, query only:<br/>1 image updated, it attends to<br/>the stored map keys and values"]
+        G --> F
+        F -->|"query features after step 8"| J["Loop steps 9 to 12, together:<br/>all 5 images updated (m = 4)"]
+        G -->|"map features after step 8"| J
+        J --> H["Pose heads"] --> S["Pose solver,<br/>with the known map poses"] --> O["Query pose"]
+    end
+    D --> G
+```
+
+### What m means
+
+**m is the number of loop steps, out of 12, that all 5 images (4 map + 1 query) run together at the end.** In the
+12 − m steps before, only the query is updated; it reads the stored map features, which do not change. The query always
+runs all 12 steps. A smaller m is faster, because fewer steps process 5 images, but the map features adapt less to the
+query.
+
+| | Only the query updated | All 5 images updated together |
+| --- | --- | --- |
+| m = 8 | steps 1–4 | steps 5–12 |
+| **m = 4** | steps 1–8 | steps 9–12 |
+| m = 2 | steps 1–10 | steps 11–12 |
+| m = 0 | steps 1–12 | none: the map is never updated |
+
+The normal model has no stored features and no m: all 5 images run every step together. Its "8 steps" and "4 steps"
+rows below are shorter loops, not values of m.
+
+### Results
 
 Map image nearby (268 queries). The difference to the normal model is in points of recall within 0.25 m / 2°, with a
 95% interval from resampling blocks of consecutive queries:
@@ -43,10 +81,10 @@ Map image nearby (268 queries). The difference to the normal model is in points 
 | Normal model, 12 steps | 63.8% | – | 100% | 19.8% | 0.033 m / 0.28° | 0.889 m / 63.3° | 132 ms |
 | Normal model, 8 steps | 59.0% | −4.9 [−8.9, −1.5] | 100% | 9.1% | 0.041 m / 0.30° | 1.069 m / 15.8° | 90 ms |
 | Normal model, 4 steps | 6.7% | −57.1 [−67.4, −46.1] | 12.2% | 0% | 0.593 m / 1.29° | 0.877 m / 6.6° | 45 ms |
-| Group, m = 8 | 62.7% | −1.1 [−4.1, +1.5] | 99.3% | 18.2% | 0.035 m / 0.29° | 0.822 m / 6.2° | 103 ms |
-| **Group, m = 4** | **64.6%** | +0.7 [−2.6, +4.1] | **100%** | 21.5% | 0.039 m / 0.34° | 0.657 m / 3.1° | **72 ms** |
-| Group, m = 2 | 63.4% | −0.4 [−4.1, +3.4] | 96.6% | 23.1% | 0.068 m / 0.48° | 0.634 m / 3.2° | 59 ms |
-| Group, m = 0 (map never updated) | 56.3% | −7.5 [−14.1, −1.5] | 83.0% | 24.0% | 0.113 m / 0.59° | 0.631 m / 3.2° | 47 ms |
+| Group, m = 8 (4 query only + 8 together) | 62.7% | −1.1 [−4.1, +1.5] | 99.3% | 18.2% | 0.035 m / 0.29° | 0.822 m / 6.2° | 103 ms |
+| **Group, m = 4 (8 query only + 4 together)** | **64.6%** | +0.7 [−2.6, +4.1] | **100%** | 21.5% | 0.039 m / 0.34° | 0.657 m / 3.1° | **72 ms** |
+| Group, m = 2 (10 query only + 2 together) | 63.4% | −0.4 [−4.1, +3.4] | 96.6% | 23.1% | 0.068 m / 0.48° | 0.634 m / 3.2° | 59 ms |
+| Group, m = 0 (12 query only) | 56.3% | −7.5 [−14.1, −1.5] | 83.0% | 24.0% | 0.113 m / 0.59° | 0.631 m / 3.2° | 47 ms |
 
 In the garden the group version has a much lower median rotation error than the normal model, at about the same recall.
 
@@ -66,7 +104,9 @@ features added about 7 ms.
 
 ## What did not work
 
-Same 268 queries, recall within 0.25 m / 2°:
+Same 268 queries, recall within 0.25 m / 2°. m is again the number of steps the map images and the query run together;
+what happens before them differs per row. In the two "final features" rows the map images have already finished their
+12 steps, so the m steps come on top.
 
 | Map features from | Query joins | m | Recall | Median error |
 | --- | --- | ---: | ---: | ---: |
