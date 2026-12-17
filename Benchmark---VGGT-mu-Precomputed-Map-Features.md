@@ -31,28 +31,12 @@ steps for the query? Script: `vggt_mu/benchmark_map_features.py`
 
 ## The modified method: groups of 4
 
-Example with m = 4, the best setting:
+![Pipeline of the modified method with m = 4, and which images each loop step updates for every m](images/vggtmu_precomputed_map_features_pipeline.png)
 
-```mermaid
-flowchart TB
-    subgraph offline["OFFLINE: once per keyframe"]
-        direction TB
-        A["Group of 4 map images:<br/>the keyframe and 3 spaced neighbours,<br/>with poses and focal lengths"] --> B["Encoder"]
-        B --> C["Loop steps 1 to 8<br/>on the 4 map images"]
-        C --> D[("Stored per group:<br/>map keys and values of steps 1 to 8,<br/>map features after step 8")]
-    end
-    subgraph online["ONLINE: for each query"]
-        direction TB
-        P["Rough prior pose"] --> G["Take the group of the<br/>nearest keyframe"]
-        Q["Query image"] --> E["Encoder"]
-        E --> F["Loop steps 1 to 8, query only:<br/>1 image updated, it attends to<br/>the stored map keys and values"]
-        G --> F
-        F -->|"query features after step 8"| J["Loop steps 9 to 12, together:<br/>all 5 images updated (m = 4)"]
-        G -->|"map features after step 8"| J
-        J --> H["Pose heads"] --> S["Pose solver,<br/>with the known map poses"] --> O["Query pose"]
-    end
-    D --> G
-```
+- **Offline**, for each keyframe: run it with its 3 nearest spaced neighbours, given their poses and focal lengths, and
+  store what the online part needs.
+- **Online:** take the whole group of the keyframe nearest to the prior. The query runs the first 12 − m steps against
+  the stored keys and values, then all 5 images run the last m steps together. The solver uses the known map poses.
 
 ### What m means
 
