@@ -9,6 +9,7 @@
 - [VGGT-μ Localization](Benchmark---VGGT-mu-Localization)
 - [VGGT-μ Map Frame Selection](Benchmark---VGGT-mu-Map-Frame-Selection)
 - [VGGT-μ Precomputed Map Features](Benchmark---VGGT-mu-Precomputed-Map-Features)
+- [VGGT-μ Sparse Global Attention](Benchmark---VGGT-mu-Sparse-Global-Attention)
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588)
 
 **Paper Survey**

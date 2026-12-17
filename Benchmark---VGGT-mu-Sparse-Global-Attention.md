@@ -1,0 +1,159 @@
+# Benchmark - VGGT-μ Sparse Global Attention
+
+[VGGT-μ](https://github.com/davnords/vggt-mu)'s global attention lets every token of every image attend to every other
+one, so its cost grows with the square of the number of images. [ASAP-3R](https://arxiv.org/abs/2612.14391) makes it
+sparse without retraining. Does that speed VGGT-μ up, on a GPU and on the RK3588? Scripts:
+`vggt_mu/benchmark_global_attention.py`, `vggt_rk3588/benchmark_sparse_attention_npu.py`
+([PR #22](https://github.com/MapMindAI/EasyDeepVO/pull/22); run dates 2026-12-17 and 18, GTX 1650 Ti).
+
+## Summary
+
+- **GPU, 32 images at 256×256: yes, 1.21× end to end at dense-level VO accuracy** (2901 → 2397 ms), with a 15% key
+  budget, 64 clusters, the filter and warm start.
+- **Fewer or smaller images: no.** The same settings give 1.05× at 16 images, are slower than dense at 8 and fewer, and
+  give 1.06× at 32 images of 256×144.
+- **The ceiling is low.** At 32 images, global attention takes 1138 of 2901 ms; the encoder takes as long and is
+  unchanged.
+- **Peak memory does not drop:** dense attention already runs in a memory-efficient kernel.
+- **RK3588: the method itself does not help.** Its simplest part, a fixed set of keys in the first 6 of 12 loop steps,
+  gives 1.15× for localization with 7 images, encoder excluded.
+
+## How it works
+
+Each query attends to part of the keys (image patches), the **key budget**, a percentage of all tokens:
+
+- **Top keys** (half the budget): queries are grouped into clusters, and each cluster keeps the keys that match it best.
+- **Coverage keys** (the other half): patches spread evenly over every image, the same for all queries. They are
+  weighted up to stand for the keys left out.
+- The 17 special tokens of every image are always kept, on top of the budget.
+
+**Filter:** a coverage key that would have been a top key is not weighted up. **Warm start:** each loop step starts its
+clusters from those of the step before. **Coverage-only:** no top keys and no clusters.
+
+## Setup
+
+- **Model:** PyTorch fp32, 12 loop steps. Dense attention uses PyTorch's memory-efficient kernel.
+- **Accuracy:** four VO sequences, every 2nd frame, windows sharing one frame. Errors are medians per sequence, then
+  averaged. Rotation and direction errors are between adjacent frames; ATE is after a similarity alignment, in % of the
+  path. VGGT-μ predicts no depth.
+- **Latency:** median of 7 rounds, configurations in random order, images to poses.
+
+## Accuracy against speed
+
+![Translation direction error against end-to-end speedup for every configuration, 32 frames at 256×256](images/vggtmu_sparse_attention_tradeoff.png)
+
+32 images at 256×256:
+
+| Configuration | Total (ms) | Speedup | Rotation (°) | Direction (°) | ATE (%) | Peak memory (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dense | 2901 | 1.00× | 0.362 | 3.04 | 4.07 | 918 |
+| 50% | 2877 | 1.01× | 0.360 | 3.02 | 3.95 | 1093 |
+| 25% | 2501 | 1.16× | 0.419 | 3.97 | 3.66 | 983 |
+| 10% | 2245 | 1.29× | 0.884 | 10.09 | 3.32 | 918 |
+| 5% | 2210 | 1.31× | 6.465 | 60.50 | 6.67 | 917 |
+| 25%, filter | 2497 | 1.16× | 0.358 | 3.33 | 3.89 | 986 |
+| 10%, filter | 2248 | 1.29× | 0.559 | 5.15 | 3.76 | 918 |
+| 5%, filter | 2163 | 1.34× | 4.557 | 47.91 | 5.49 | 918 |
+| 25%, filter, warm start | 2472 | 1.17× | 0.362 | 3.09 | 3.85 | 985 |
+| **15%, 64 clusters, filter, warm start** | 2397 | 1.21× | 0.363 | 2.88 | 3.86 | 949 |
+| 10%, 64 clusters, filter, warm start | 2296 | 1.26× | 0.387 | 3.44 | 3.64 | 926 |
+| 10%, 128 clusters, filter, warm start | 2444 | 1.19× | 0.359 | 3.04 | 3.94 | 933 |
+| Coverage-only 50% | 2522 | 1.15× | 0.434 | 4.05 | 3.57 | 918 |
+| Coverage-only 25% | 2268 | 1.28× | 0.970 | 11.34 | 4.56 | 918 |
+| Coverage-only 50%, first 6 steps | 2712 | 1.07× | 0.376 | 3.20 | 3.59 | 918 |
+| Coverage-only 25%, first 3 steps | 2746 | 1.06× | 0.343 | 3.23 | 3.73 | 918 |
+
+Another k-means start moves the direction error by about 0.5–1° at 32 images, so differences of that size mean nothing.
+
+- **The filter is what makes small budgets usable:** at 10% and 32 clusters, 5.2° instead of 10.1°.
+- **More clusters help small budgets:** with the filter at 10%, 59.8° with 8 clusters, 5.2° with 32, 3.0° with 128.
+  They cost time: 1.29× with 32, 1.18× with 128.
+- **One k-means iteration instead of two** is no faster overall and slightly less accurate.
+- **Without weighting** the coverage keys, 25% and 10% stay about as good; 5% gets better (29° instead of 61°) but is
+  still unusable.
+
+## Number of images
+
+![End-to-end speedup against the number of frames per window, for three configurations at 256×256](images/vggtmu_sparse_attention_speedup.png)
+
+End-to-end latency (ms), and speedup:
+
+| Size | Images | Dense | 15%, 64 clusters, filter, warm start | 25%, 32 clusters, filter, warm start | Coverage-only 25%, first 3 steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 256×256 | 2 | 134 | 178 (0.75×) | 160 (0.83×) | 132 (1.01×) |
+| 256×256 | 4 | 295 | 341 (0.86×) | 322 (0.92×) | 293 (1.01×) |
+| 256×256 | 8 | 532 | 566 (0.94×) | 548 (0.97×) | 521 (1.02×) |
+| 256×256 | 16 | 1263 | 1205 (1.05×) | 1215 (1.04×) | 1222 (1.03×) |
+| 256×256 | 32 | 2901 | 2397 (1.21×) | 2472 (1.17×) | 2746 (1.06×) |
+| 256×144 | 2 | 97 | 171 (0.57×) | 146 (0.66×) | 97 (1.00×) |
+| 256×144 | 4 | 164 | 222 (0.74×) | 193 (0.85×) | 163 (1.01×) |
+| 256×144 | 8 | 331 | 386 (0.86×) | 361 (0.92×) | 330 (1.00×) |
+| 256×144 | 16 | 684 | 715 (0.96×) | 698 (0.98×) | 667 (1.03×) |
+| 256×144 | 32 | 1403 | 1321 (1.06×) | 1340 (1.05×) | 1362 (1.03×) |
+
+## Where the time goes
+
+32 images at 256×256, in ms. Timing each part waits for the GPU, which slows it down a little.
+
+| Configuration | Encoder | Frame attention | Global attention | of which clustering | top keys | gather | sparse attention |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dense | 1130 | 186 | 1138 | – | – | – | – |
+| 25%, 32 clusters | 1137 | 185 | 744 | 19 | 22 | 68 | 472 |
+| 15%, 64 clusters, filter, warm start | 1132 | 185 | 641 | 17 | 28 | 95 | 324 |
+| Coverage-only 25% | 1135 | 185 | 495 | – | – | – | 366 |
+
+## Localization
+
+Queries localized within 0.25 m / 2°, on the [Map Frame Selection](Benchmark---VGGT-mu-Map-Frame-Selection) benchmark
+(`nearest_spaced`, prior 1 m and 15° off). 533 queries have a map image nearby, 178 do not.
+
+| Configuration | 5 map images | 15 map images | 5, none nearby | 15, none nearby |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 60.8% | 59.3% | 15.2% | 17.4% |
+| 25%, 32 clusters, filter | 59.5% | 57.0% | 14.0% | 16.3% |
+| 10%, 128 clusters, filter | 58.3% | 56.3% | 14.6% | 16.3% |
+| 10%, 64 clusters, filter | 55.3% | 55.3% | 11.8% | 15.7% |
+| 25%, 32 clusters | 57.6% | 56.1% | 10.1% | 16.3% |
+| Coverage-only 50%, first 6 steps | 60.2% | 58.9% | 10.1% | 14.6% |
+| Coverage-only 25%, first 3 steps | 59.3% | 57.2% | 12.4% | 14.6% |
+| Coverage-only 50%, all steps | 57.8% | 58.2% | 9.0% | 11.8% |
+| Coverage-only 25%, all steps | 25.0% | 50.7% | 1.1% | 5.1% |
+
+Every sparse setting loses a little, more when no map image is nearby. The recommended GPU setting was not run here.
+
+## RK3588
+
+rknn-toolkit2 2.5.0, fp16, three NPU cores, clocks pinned.
+
+**One global attention layer**, 7 images of 256×224 (1687 tokens). A budget of 25% is 539–540 keys:
+
+| Part | Time |
+| --- | ---: |
+| Dense layer | 72–87 ms |
+| Coverage-only layer, 10 / 25 / 50% | 31 / 40 / 56 ms |
+| Clustered attention alone, 10 / 25%, 16 equal-sized clusters | 71 / 121 ms |
+| Everything in one graph (k-means, TopK, gathers, attention), 10 / 25% | 571 / 996 ms, wrong outputs |
+| On the CPU: one k-means iteration, top keys, gathering keys and values | 4.5, 2, 5–8 ms |
+
+The clustered attention spends most of its time moving inputs, transposing and reshaping, not attending. Shapes must
+also be fixed, and clusters forced to equal size keep less of the attention.
+
+**The network without its encoder**, median of three rounds:
+
+| Coverage-only attention in | Localization, 7 images, 256×224 | VO, 5 images, 144×256 |
+| --- | ---: | ---: |
+| No step (dense) | 1205 ms | 399 ms |
+| First 3 steps, 25% | 1088 ms (1.11×) | 381 ms (1.05×) |
+| **First 6 steps, 50%** | **1050 ms (1.15×)** | 387 ms (1.03×) |
+| First 6 steps, 25% | 953 ms (1.26×) | 354 ms (1.13×) |
+| All steps, 50% | 934 ms (1.29×) | 346 ms (1.15×) |
+
+VO times vary by up to 20% between rounds, so the 3–5% gains there are within the noise. Use the first 6 steps at 50%
+or the first 3 at 25%: the early steps tolerate it, the late ones do not. With 8 images at 256×256, 50% in the first 6
+steps gives a rotation error of 0.238° (dense: 0.218°), in the last 6 steps 0.266°. 25% in the first 6 steps is too
+inaccurate (0.302°). Pose accuracy was measured in PyTorch; on the NPU only the outputs were compared with
+onnxruntime's, and they differ about as much as the dense model's (2%) for localization.
+
+## Reproduce
+
+Commands and options: [docs/sparse_global_attention.md](https://github.com/MapMindAI/EasyDeepVO/blob/master/docs/sparse_global_attention.md).
