@@ -57,6 +57,11 @@ rows below are shorter loops, not values of m.
 
 ### Results
 
+![Recall within 0.25 m / 2° against the number of joint steps, for the groups and the normal model](images/vggtmu_precomputed_map_features_accuracy.png)
+
+Both lines are placed by their joint steps, the ones that update all 5 images. With only 4 of them the normal model
+localizes 6.7% of the queries with a map image nearby; with 8 query-only steps before them (m = 4) it is 64.6%.
+
 Map image nearby (268 queries). The difference to the normal model is in points of recall within 0.25 m / 2°, with a
 95% interval from resampling blocks of consecutive queries:
 
