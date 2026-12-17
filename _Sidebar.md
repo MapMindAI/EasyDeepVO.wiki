@@ -8,6 +8,7 @@
 - [VGGT-μ vs DA3](Benchmark---VGGT-mu-vs-DA3)
 - [VGGT-μ Localization](Benchmark---VGGT-mu-Localization)
 - [VGGT-μ Map Frame Selection](Benchmark---VGGT-mu-Map-Frame-Selection)
+- [VGGT-μ Precomputed Map Features](Benchmark---VGGT-mu-Precomputed-Map-Features)
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588)
 
 **Paper Survey**
