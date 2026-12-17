@@ -82,7 +82,32 @@ No map image nearby (91 queries):
 | Group, m = 2 | 4.4% | −11.0 [−21.7, −2.0] |
 | Group, m = 0 | 0% | −15.4 [−26.6, −6.2] |
 
-**Storage** (calculated for fp16, m = 4, not measured): 6.7 MB per group for the features, 3.3 GB for 500 groups. Storing
+### The group is not always the 4 images the query would pick
+
+Online, the prior only selects the nearest keyframe; its stored group is then used whole. If the nearest keyframe is A,
+the query gets A's group {A, B, C, D}, even when the 4 images picked for the query itself would be {A, B, E, F}. The
+normal model above uses the images picked for the query, so the results already include this mismatch. With a map image
+nearby, m = 4, recall within 0.25 m / 2°:
+
+| Images in common | Queries | Normal model | Group, m = 4 |
+| ---: | ---: | ---: | ---: |
+| 4 of 4 | 121 (45%) | 61.2% | 61.2% |
+| 3 of 4 | 110 (41%) | 60.9% | 63.6% |
+| 2 of 4 | 34 (13%) | 79.4% | 76.5% |
+| 1 of 4 | 3 (1%) | 100% | 100% |
+
+The sets differ for 55% of the queries, with no clear loss. Compare within a row: each row holds different queries.
+
+With no map image nearby, the choice of images is not the only cause of the loss: on the 10 queries where all 4 images
+are the same, the normal model localizes 4 and the group version none (a small sample).
+
+Do not combine features from different groups: each group's features depend on the images they were computed with, and
+each group has its own reference frame and scale. This was not tested directly, but picking 4 images out of the
+500-image run fails for a similar reason (see below).
+
+### Storage
+
+Calculated for fp16 and m = 4, not measured: 6.7 MB per group for the features, 3.3 GB for 500 groups. Storing
 the attention keys and values instead, as the times above assume, takes 12.6 MB per group; computing them online from the
 features added about 7 ms.
 
