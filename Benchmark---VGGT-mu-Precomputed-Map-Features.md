@@ -82,6 +82,34 @@ No map image nearby (91 queries):
 | Group, m = 2 | 4.4% | −11.0 [−21.7, −2.0] |
 | Group, m = 0 | 0% | −15.4 [−26.6, −6.2] |
 
+### Why fewer joint steps are faster
+
+Every group version runs 12 steps, but the steps do not cost the same:
+
+- **Query-only step, about 3.9 ms:** updates 1 image (241 tokens). The 4 map images are only read, through their
+  stored keys and values.
+- **Joint step, about 11 ms:** updates all 5 images (1,205 tokens).
+
+![Online time per query against m: estimate from the two step costs, and measured median](images/vggtmu_precomputed_map_features_time.png)
+
+The two costs come from the m = 0 and normal model times, each divided by 12 (the pose heads' time is spread over the
+steps). They predict the other settings within 4 ms (medians over the 268 queries with a map image nearby):
+
+| | Query-only steps | Joint steps | Estimate | Measured |
+| --- | ---: | ---: | ---: | ---: |
+| m = 0 | 12 | 0 | – | 47 ms |
+| m = 2 | 10 | 2 | 61 ms | 59 ms |
+| **m = 4** | 8 | 4 | 75 ms | **72 ms** |
+| m = 8 | 4 | 8 | 104 ms | 103 ms |
+| Normal model, 12 steps | 0 | 12 | – | 132 ms |
+
+The time saved is the work on the 4 map images in the first 12 − m steps, done offline instead. A query-only step
+updates 5× fewer tokens but is only about 3× faster, probably because of a fixed GPU cost per step (not profiled). The
+normal model with 8 or 4 steps is faster for another reason: it runs fewer steps, all of them joint.
+
+These times leave out the query's encoder and the pose solver, which every method needs, so the end-to-end speedup is
+smaller.
+
 ### The group is not always the 4 images the query would pick
 
 Online, the prior only selects the nearest keyframe; its stored group is then used whole. If the nearest keyframe is A,
