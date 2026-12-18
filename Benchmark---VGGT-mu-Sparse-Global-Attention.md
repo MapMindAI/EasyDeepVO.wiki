@@ -32,6 +32,26 @@ Each query attends to part of the keys (image patches), the **key budget**, a pe
 **Filter:** a coverage key that would have been a top key is not weighted up. **Warm start:** each loop step starts its
 clusters from those of the step before. **Coverage-only:** no top keys and no clusters.
 
+<details>
+<summary>What the filter does</summary>
+
+Coverage keys stand for all the keys a query leaves out, so log(beta) is added to their scores: each one weighs about
+beta times its own weight, beta being the number of left-out keys per coverage key. At 256×256, beta is about 6.5 at a
+25% budget and about 18 at 10%.
+
+Some coverage keys are important keys themselves: they would have been among the cluster's top keys anyway. Weighting
+them up multiplies an already large weight, and at small budgets one such key can dominate the query's output.
+
+The filter scores each cluster's coverage keys against the cluster's mean query. A coverage key that scores above the
+cluster's lowest top key counts as a top key: it keeps its own weight. beta is then recomputed over the remaining
+coverage keys, which take all the weighting. The official ASAP-3R code does this per query; here it runs per cluster,
+which costs one more clusters × coverage keys product.
+
+It matters at small budgets, where beta is large: at 10% and 32 clusters the direction error drops from 10.1° to 5.2°.
+At 25% it changes little. Option: `filter_missed_top_keys`.
+
+</details>
+
 ## Setup
 
 - **Model:** PyTorch fp32, 12 loop steps. Dense attention uses PyTorch's memory-efficient kernel.
