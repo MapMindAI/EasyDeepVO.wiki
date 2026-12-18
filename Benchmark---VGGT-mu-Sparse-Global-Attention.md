@@ -195,6 +195,28 @@ frame. Mass is the raw dense weight, without log(beta).
 
 At 256×144 the top 25% hold 84.4–87.0% and the selection at 25% 79.5–80.6%.
 
+**Up to 256 frames.** The two longest sequences, 3 windows each, to 128 frames; 192 and 256 frames fit one window of
+the longest only (256 frames, 69,888 tokens, is the most the 4 GB GPU holds in this analysis). The top keys hold
+slightly more up to about 48 frames, then level off; the selection with 32 clusters stays at 80% throughout.
+
+![Share of each query's attention weight held by its top keys, the sparse selection and a 2x2 grid, from 4 to 256 frames at 256×256](images/vggtmu_attention_mass_frames.png)
+
+| Frames | Tokens | Top 5% | Top 10% | Top 25% | Top 50% | Selection 5% | Selection 10% | Selection 25% | 2x2 grid | Special tokens | First frame | Own frame |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1,092 | 61.9 | 72.0 | 85.5 | 94.7 | 41.8 | 57.6 | 79.0 | 30.6 | 7.7 | 34.0 | 32.4 |
+| 8 | 2,184 | 64.3 | 73.8 | 86.5 | 95.2 | 43.0 | 59.1 | 80.0 | 30.5 | 7.5 | 21.8 | 20.7 |
+| 16 | 4,368 | 65.6 | 74.8 | 87.1 | 95.5 | 44.6 | 59.9 | 80.4 | 30.1 | 7.1 | 14.9 | 13.8 |
+| 32 | 8,736 | 66.5 | 75.8 | 88.1 | 96.0 | 44.8 | 59.7 | 80.5 | 29.8 | 6.6 | 11.5 | 9.7 |
+| 48 | 13,104 | 67.0 | 76.5 | 88.8 | 96.4 | 44.8 | 59.6 | 80.6 | 29.5 | 6.3 | 10.6 | 7.9 |
+| 64 | 17,472 | 67.1 | 76.6 | 88.9 | 96.4 | 44.6 | 59.1 | 80.2 | 29.3 | 6.1 | 10.0 | 6.8 |
+| 96 | 26,208 | 67.5 | 76.7 | 88.7 | 96.3 | 44.9 | 59.4 | 80.2 | 29.7 | 6.3 | 9.3 | 5.7 |
+| 128 | 34,944 | 67.6 | 76.9 | 89.0 | 96.4 | 44.7 | 59.2 | 80.2 | 29.4 | 6.3 | 8.6 | 4.9 |
+| 192 | 52,416 | 67.6 | 76.8 | 88.8 | 96.3 | 45.5 | 59.8 | 80.4 | 29.7 | 6.2 | 7.9 | 3.5 |
+| 256 | 69,888 | 67.8 | 77.0 | 89.1 | 96.4 | 45.5 | 59.6 | 80.1 | 29.4 | 6.1 | 7.4 | 3.1 |
+
+At 256 frames the first frame's 273 tokens, 0.4% of the keys, still hold 7.4% of the weight (mostly head 2), and the
+heads keep their roles: top 25% hold 98–100% in heads 0, 1 and 3, 95% in head 2, and 64% and 80% in heads 4 and 5.
+
 Per head, 256×256, 32 frames, mean over loop steps:
 
 | Head | Top 5% | Top 25% | Top 50% | Selection 5% | Selection 25% | First frame | Own frame |
@@ -214,8 +236,8 @@ Per loop step, 256×256, 32 frames, mean over heads:
 | Top 25% | 87.9 | 86.1 | 87.0 | 88.4 | 88.3 | 86.8 |
 | Selection 25% | 78.0 | 76.2 | 77.0 | 80.7 | 82.8 | 81.6 |
 
-- **The observation holds, in the middle of the paper's range:** the top 25% hold 85–88%, a little more with more
-  frames. Fixed key sets keep about what their share of the keys would: 30–33% at 25%.
+- **The observation holds, in the middle of the paper's range:** the top 25% hold 85–89%, a little more with more
+  frames up to about 48, then flat to 256 frames. Fixed key sets keep about what their share of the keys would: 30–33% at 25%.
 - **The selection keeps 80% against at most 88% at 25%, but 45% against 66% at 5%**, which fits 5% breaking the poses.
 - **Heads differ.** Heads 0, 1 and 3 are concentrated (head 1's top 5% hold 99%), head 2 is an anchor head with half
   its weight on the first frame, and heads 4 and 5 are diffuse: their top 50% miss 7–16%, and the selection at 25% keeps
