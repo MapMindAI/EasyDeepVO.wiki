@@ -15,6 +15,8 @@ sparse without retraining. Does that speed VGGT-μ up, on a GPU and on the RK358
 - **The ceiling is low.** At 32 images, global attention takes 1138 of 2901 ms; the encoder takes as long and is
   unchanged.
 - **Peak memory does not drop:** dense attention already runs in a memory-efficient kernel.
+- **Attention mass:** each query's top 25% of keys hold 85–88% of its weight (paper: 73–98%), the selection 80%. Two
+  of the six heads are diffuse, and lose most to any sparse selection ([below](#where-the-attention-mass-is)).
 - **RK3588: the method itself does not help.** Its simplest part, a fixed set of keys in the first 6 of 12 loop steps,
   gives 1.15× for localization with 7 images, encoder excluded.
 
@@ -153,6 +155,52 @@ or the first 3 at 25%: the early steps tolerate it, the late ones do not. With 8
 steps gives a rotation error of 0.238° (dense: 0.218°), in the last 6 steps 0.266°. 25% in the first 6 steps is too
 inaccurate (0.302°). Pose accuracy was measured in PyTorch; on the NPU only the outputs were compared with
 onnxruntime's, and they differ about as much as the dense model's (2%) for localization.
+
+## Where the attention mass is
+
+ASAP-3R rests on the observation that each query's top 25% of keys hold 73–98% of its dense attention weight. Measured
+on VGGT-μ's global attention with `vggt_mu/analyze_attention_mass.py`: dense model, 3 windows per sequence, 4
+sequences, mean over queries. "Top X%" is each query's own highest-weight keys, the most any selection can keep. The
+sparse selection is the module's defaults (32 clusters); coverage keys and the grid include the 17 special tokens per
+frame. Mass is the raw dense weight, without log(beta).
+
+256×256, mean over the 12 loop steps and 6 heads (% of the weight):
+
+| Frames | Top 5% | Top 10% | Top 25% | Top 50% | Selection 5% | Selection 10% | Selection 25% | Coverage 25% | Coverage 50% | 2x2 grid | Special tokens | First frame | Own frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 61.6 | 71.7 | 85.3 | 94.6 | 42.1 | 57.8 | 79.0 | 32.6 | 57.0 | 31.0 | 8.2 | 34.7 | 31.4 |
+| 8 | 63.8 | 73.4 | 86.1 | 95.0 | 43.0 | 59.0 | 79.8 | 32.3 | 56.8 | 30.7 | 7.8 | 21.9 | 20.2 |
+| 16 | 65.1 | 74.5 | 87.0 | 95.5 | 44.4 | 59.6 | 80.1 | 31.9 | 56.5 | 30.3 | 7.2 | 15.2 | 13.7 |
+| 32 | 66.1 | 75.4 | 87.7 | 95.8 | 44.8 | 59.7 | 80.3 | 31.6 | 56.4 | 30.0 | 6.9 | 11.9 | 9.5 |
+
+At 256×144 the top 25% hold 84.4–87.0% and the selection at 25% 79.5–80.6%.
+
+Per head, 256×256, 32 frames, mean over loop steps:
+
+| Head | Top 5% | Top 25% | Top 50% | Selection 5% | Selection 25% | First frame | Own frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 82.3 | 98.1 | 99.8 | 50.3 | 89.7 | 3.4 | 9.7 |
+| 1 | 98.9 | 100.0 | 100.0 | 54.9 | 95.4 | 4.6 | 25.4 |
+| 2 | 73.0 | 93.3 | 98.4 | 63.2 | 87.8 | 50.0 | 3.8 |
+| 3 | 83.0 | 98.0 | 99.8 | 52.2 | 90.3 | 4.6 | 11.2 |
+| 4 | 26.7 | 62.4 | 84.1 | 21.7 | 53.9 | 5.3 | 3.5 |
+| 5 | 32.9 | 74.6 | 92.9 | 26.4 | 64.7 | 3.7 | 3.5 |
+
+Per loop step, 256×256, 32 frames, mean over heads:
+
+| Loop step | 0 | 1 | 2 | 5 | 8 | 11 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Top 5% | 58.6 | 57.2 | 59.9 | 67.1 | 71.1 | 70.3 |
+| Top 25% | 87.9 | 86.1 | 87.0 | 88.4 | 88.3 | 86.8 |
+| Selection 25% | 78.0 | 76.2 | 77.0 | 80.7 | 82.8 | 81.6 |
+
+- **The observation holds, in the middle of the paper's range:** the top 25% hold 85–88%, a little more with more
+  frames. Fixed key sets keep about what their share of the keys would: 30–33% at 25%.
+- **The selection keeps 80% against at most 88% at 25%, but 45% against 66% at 5%**, which fits 5% breaking the poses.
+- **Heads differ.** Heads 0, 1 and 3 are concentrated (head 1's top 5% hold 99%), head 2 is an anchor head with half
+  its weight on the first frame, and heads 4 and 5 are diffuse: their top 50% miss 7–16%, and the selection at 25% keeps
+  54–65%. Per-head budgets, or dense heads 4 and 5, are untested ideas that follow from this.
+- **Later loop steps are more concentrated:** the top 5% hold 57–60% in steps 0–2 and about 71% from step 8.
 
 ## Reproduce
 
