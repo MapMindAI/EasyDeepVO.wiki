@@ -11,6 +11,7 @@
 - [VGGT-μ Precomputed Map Features](Benchmark---VGGT-mu-Precomputed-Map-Features)
 - [VGGT-μ Sparse Global Attention](Benchmark---VGGT-mu-Sparse-Global-Attention)
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588)
+- [VGGT-μ Sparse Attention on the RK3588](Benchmark---VGGT-mu-Sparse-Attention-on-RK3588)
 
 **Paper Survey**
 

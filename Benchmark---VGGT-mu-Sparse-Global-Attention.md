@@ -145,6 +145,9 @@ Every sparse setting loses a little, more when no map image is nearby. The recom
 
 ## RK3588
 
+The full method, split between NPU and CPU, across cluster counts and image sizes, with localization accuracy:
+[VGGT-μ Sparse Attention on the RK3588](Benchmark---VGGT-mu-Sparse-Attention-on-RK3588).
+
 rknn-toolkit2 2.5.0, fp16, three NPU cores, clocks pinned.
 
 **One global attention layer**, 7 images of 256×224 (1687 tokens). A budget of 25% is 539–540 keys:
