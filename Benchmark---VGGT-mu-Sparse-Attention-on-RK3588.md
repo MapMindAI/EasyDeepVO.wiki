@@ -87,7 +87,7 @@ smaller sizes.
 - **Larger images do not help.** Dense drops from 60.8% at 224×256 to 44.6% at 448×512; uncovered queries fall from
   15.2% to 0%.
 - **The one sparse setting both faster and close to dense**, 448×512 with 32 clusters (1.76× the model with the
-  attention on the CPU, −5.9 points), is still 7× slower and 22 points less accurate than dense at 224×256.
+  attention on the CPU, −5.9 points), is still 7.5× slower and 22 points less accurate than dense at 224×256.
 
 ## NPU against PyTorch
 
