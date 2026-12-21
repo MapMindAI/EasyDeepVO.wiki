@@ -13,7 +13,7 @@ DA3 ONNX exports (small_2/5/10, base_5/10) for the DA3-only VO (`da3_vo`). Recom
 - [VGGT-μ Precomputed Map Features](Benchmark---VGGT-mu-Precomputed-Map-Features): map images computed offline: groups of 4 match the normal model in 72 ms instead of 132 ms per query when a map image is nearby, features from one 500-image run fail. Includes the development roadmap.
 - [VGGT-μ Sparse Global Attention](Benchmark---VGGT-mu-Sparse-Global-Attention): attending to 15% of the patches makes a 32-image window 1.21× faster at the same VO accuracy on a GPU; with 8 images or fewer it is slower, and the RK3588 gains only from a simpler version (1.15×).
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588): VO at 807 ms per 5-frame 144×256 window (510 ms sliding with a per-frame encoder), localization at 946–1711 ms per query with 5–8 images, both with onnxruntime's accuracy; every int8 variant broke the outputs.
-- [VGGT-μ Sparse Attention on the RK3588](Benchmark---VGGT-mu-Sparse-Attention-on-RK3588): the full sparse global attention, split between NPU and CPU, is up to 1.78× faster per layer at 448×512 with 8 clusters, but settings that fast lose most of the localization accuracy; dense at 224×256 stays best.
+- [VGGT-μ Sparse Attention on the RK3588](Benchmark---VGGT-mu-Sparse-Attention-on-RK3588): the full sparse global attention, with the attention in numpy on the CPU, is up to 2.2× faster per layer at 448×512 but slower at 224×256, and settings that fast lose most of the localization accuracy; dense at 224×256 stays best.
 
 ## Paper Survey
 
