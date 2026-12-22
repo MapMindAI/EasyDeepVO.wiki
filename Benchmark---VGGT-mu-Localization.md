@@ -93,6 +93,27 @@ flowchart TB
   the RK3588 for 4–7 map images, against 900–1700 ms for the full model). Building the cache costs about as much as
   the full model.
 
+### Trainable parameters per step
+
+Both variants above use the same weights, 120.8M in total. vggt-mu trains all of them, the DINOv3 encoder included;
+this benchmark uses the released weights as they are, with no fine-tuning.
+
+| Step | Module | Trainable parameters | Share |
+| --- | --- | ---: | ---: |
+| Input | DINOv3 encoder (ViT-B/16) | 85,668,864 | 70.9% |
+| Input | Projection to the loop width (768 → 384) | 295,296 | 0.2% |
+| Input | Special tokens (camera, register) | 13,056 | < 0.1% |
+| Input | Pose + focal embedding | 300,545 | 0.2% |
+| Loop | Frame block, shared by all S steps | 1,858,624 | 1.5% |
+| Loop | Global block, shared by all S steps | 1,858,624 | 1.5% |
+| Output | Camera head (4 attention blocks) | 28,659,465 | 23.7% |
+| Output | Relative-pose head | 1,793,309 | 1.5% |
+| Output | Scale head | 395,777 | 0.3% |
+| Output | Solver | 0 | 0% |
+| **Total** | | **120,843,560** | **100%** |
+
+The loop holds only 3.7M parameters (3.1%), whatever S is.
+
 ## With map poses and focal lengths
 
 vggt-mu can also take known poses and focal lengths as input (`--conditioning poses+focals`). The map images' poses
