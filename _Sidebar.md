@@ -13,6 +13,10 @@
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588)
 - [VGGT-μ Sparse Attention on the RK3588](Benchmark---VGGT-mu-Sparse-Attention-on-RK3588)
 
+**Place Recognition**
+
+- [SALAD on VGGT-μ](SALAD---VGGT-mu-Place-Recognition)
+
 **Paper Survey**
 
 - [Feed-Forward Reconstruction (2026)](Paper-Survey---Feed-Forward-Reconstruction-2026)

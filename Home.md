@@ -15,6 +15,10 @@ DA3 ONNX exports (small_2/5/10, base_5/10) for the DA3-only VO (`da3_vo`). Recom
 - [VGGT-μ on the RK3588 NPU](Benchmark---VGGT-mu-RK3588): VO at 807 ms per 5-frame 144×256 window (510 ms sliding with a per-frame encoder), localization at 946–1711 ms per query with 5–8 images, both with onnxruntime's accuracy; every int8 variant broke the outputs.
 - [VGGT-μ Sparse Attention on the RK3588](Benchmark---VGGT-mu-Sparse-Attention-on-RK3588): the full sparse global attention, with the attention in numpy on the CPU, is up to 2.2× faster per layer at 448×512 but slower at 224×256, and settings that fast lose most of the localization accuracy; dense at 224×256 stays best.
 
+## Place Recognition
+
+- [SALAD on VGGT-μ](SALAD---VGGT-mu-Place-Recognition): a SALAD retrieval head (1.26M parameters) on VGGT-μ's frozen DINOv3 encoder, and its training data: 2,068 places from 111 of our own COLMAP scenes plus Pittsburgh and MSLS. Results to come.
+
 ## Paper Survey
 
 - [Feed-Forward Reconstruction (2026)](Paper-Survey---Feed-Forward-Reconstruction-2026): the 2026 papers by category (feedforward, iterative, streaming, refinement, SLAM), what each adds, and their published accuracy with estimated (not measured) H100 time per frame.
