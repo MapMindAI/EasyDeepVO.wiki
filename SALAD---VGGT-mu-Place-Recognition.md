@@ -34,6 +34,11 @@ Places are groups of 4 or more images of one spot. All sources are written as pl
 | **Own COLMAP reconstructions** (3DGS captures) | `prepare_colmap.py` | 111 | 2,068 | 31,262 |
 | Pittsburgh 250k (train split) | `prepare_retrieval.py` | 1 | 14,484 | 87,288 |
 | MSLS (train_val, all cities but cph and sf) | `prepare_retrieval.py` | 21 | 107,063 | 1,118,622 |
+| **Total** | | **133** | **123,615** | **1,237,172** |
+
+![Training images by source: MSLS 90%, Pittsburgh 7%, own COLMAP scenes 2.5%](images/salad_dataset_sources_pie.png)
+
+MSLS dominates by image count (90%); our own scenes are 2.5% of the images and 1.7% of the places.
 
 **COLMAP places.** Every folder with a COLMAP model (`sparse/0`) and `images/` is one scene. COLMAP has no metric
 scale, so places come from shared 3D points: a seed image plus the images that see at least 10% of its points, each
