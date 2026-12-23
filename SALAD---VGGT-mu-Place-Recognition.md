@@ -89,7 +89,8 @@ settings (`salad/config.py` defaults, `salad/configs/medium.yaml`):
 | 5 `train_20261222_101318` | + COLMAP, benchmark sessions and their places removed | 110 | 123,244 | 1,231,761 | 4 x 2038 | 1000 |
 
 Runs 3 and 4 saw the localization benchmark's map and query sessions, so their localization numbers are not a fair
-test. Run 5 drops those 14 sessions (`python -m salad.dataset.filter_places`) and is training.
+test. Run 5 drops those 14 sessions (`python -m salad.dataset.filter_places`); its best checkpoint (epoch 3) is the
+one to use.
 
 ### Validation recall@1 / @5 / @10 (last epoch)
 
@@ -99,6 +100,7 @@ test. Run 5 drops those 14 sessions (`python -m salad.dataset.filter_places`) an
 | 2 | 96.5 / 98.2 / 98.3 | 82.75 / 93.08 / 95.45 | 78.18 / 89.16 / 91.60 |
 | 3 | 97.2 / 98.2 / 98.3 | 83.35 / 93.03 / 95.13 | 78.73 / 90.11 / 92.28 |
 | 4 | 96.8 / 98.1 / 98.3 | 83.11 / 92.97 / 94.88 | 80.35 / 90.24 / 92.82 |
+| 5 | 96.7 / 98.3 / 98.5 | 84.04 / 93.38 / 95.50 | 79.81 / 89.97 / 92.41 |
 
 ### VGGT-μ localization
 
@@ -109,9 +111,12 @@ prior; recall at <0.25 m 2°, <0.5 m 5°, <1 m 10°:
 | --- | ---: | ---: | ---: |
 | VGGT-μ class token (baseline) | 39.2% | 46.3% | 51.2% |
 | SALAD run 1 | 44.1% | 46.9% | 51.6% |
-| **SALAD run 2** | **54.2%** | **58.2%** | **60.8%** |
+| SALAD run 2 | 54.2% | 58.2% | 60.8% |
 | SALAD run 3 (leaked) | 56.1% | 57.6% | 60.8% |
 | SALAD run 4 (leaked) | 57.2% | 59.5% | 62.5% |
+| **SALAD run 5** | **56.5%** | **58.9%** | **62.7%** |
 
-Median translation error drops from 0.768 m (class token) to 0.091 m (run 2). With a 1 m / 15° pose prior all
+Run 5, trained without the benchmark sessions, is within a point of the leaked runs and 2.3 points above run 2 (one run
+each, so small gaps may be noise).
+Median translation error drops from 0.768 m (class token) to 0.083 m (run 5). With a 1 m / 15° pose prior all
 retrieval methods land at 60-62% under 0.25 m.
