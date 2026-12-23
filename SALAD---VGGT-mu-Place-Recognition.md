@@ -102,6 +102,25 @@ one to use.
 | 4 | 96.8 / 98.1 / 98.3 | 83.11 / 92.97 / 94.88 | 80.35 / 90.24 / 92.82 |
 | 5 | 96.7 / 98.3 / 98.5 | 84.04 / 93.38 / 95.50 | 79.81 / 89.97 / 92.41 |
 
+### Convergence
+
+From each run's `train_log.csv` (logged every 20 steps, 200-step moving average) and `val_log.csv`.
+
+![Training loss and positive-negative similarity gap per step, runs 1-5](images/salad_training_loss.png)
+
+Runs 2-5 drop fastest in the first 1000 steps; after that the loss swings between about 0.7 and 1.2 in the same
+pattern in all four runs. The runs share seed 42, so they see the same sequence of easy and hard batches. The
+mined similarity gap levels off at about 0.12. Run 1 trains on a small GSV subset whose loss is not on the same scale.
+
+![Validation R@1 per epoch, runs 2-5](images/salad_validation_recall.png)
+
+Held-out places level off by epoch 3, but Pitts30k and MSLS R@1 are still climbing at epoch 4 (+0.7 to +2.3 points
+over epoch 3 in run 5). A longer schedule would likely gain more on the external sets.
+
+![Run 1 validation recall per epoch](images/salad_run1_validation_recall.png)
+
+Run 1 (24 short epochs) is flat at 92% R@1 from epoch 9.
+
 ### VGGT-μ localization
 
 [Localization benchmark](Benchmark---VGGT-mu-Localization), 533 queries covered by the map, retrieval with no pose
