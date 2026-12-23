@@ -12,7 +12,7 @@ The update we want to make:
 
 (1) Check if VGGT omega could handle large light changes, if could then the VGGT mu feature is fine.
 
-(2) prepare dataset for finetune.
+(2) prepare dataset for fine tune.
 
 ### 3. Efficient attention and caching
 
