@@ -87,10 +87,11 @@ settings (`salad/config.py` defaults, `salad/configs/medium.yaml`):
 | 3 `train_20261222_040220` | + COLMAP scenes (benchmark scenes included) | 134 | 123,615 | 1,237,172 | 4 x 2044 | 1000 |
 | 4 `train_20261222_064313` | + COLMAP, duplicate scenes removed (benchmark scenes included) | 124 | 123,486 | 1,235,445 | 4 x 2042 | 1000 |
 | 5 `train_20261222_101318` | + COLMAP, benchmark sessions and their places removed | 110 | 123,244 | 1,231,761 | 4 x 2038 | 1000 |
+| 6 `train_20261223_014947` | Same as run 5 (same split) | 110 | 123,244 | 1,231,761 | 20 x 2038 | 1000 |
 
 Runs 3 and 4 saw the localization benchmark's map and query sessions, so their localization numbers are not a fair
-test. Run 5 drops those 14 sessions (`python -m salad.dataset.filter_places`); its best checkpoint (epoch 3) is the
-one to use.
+test. Run 5 drops those 14 sessions (`python -m salad.dataset.filter_places`). Run 6 is run 5 with 20 epochs
+(`--epochs 20`, so the learning rate decays over 5x as many steps); its best checkpoint (epoch 20) is the one to use.
 
 ### Validation recall@1 / @5 / @10 (last epoch)
 
@@ -101,21 +102,23 @@ one to use.
 | 3 | 97.2 / 98.2 / 98.3 | 83.35 / 93.03 / 95.13 | 78.73 / 90.11 / 92.28 |
 | 4 | 96.8 / 98.1 / 98.3 | 83.11 / 92.97 / 94.88 | 80.35 / 90.24 / 92.82 |
 | 5 | 96.7 / 98.3 / 98.5 | 84.04 / 93.38 / 95.50 | 79.81 / 89.97 / 92.41 |
+| 6 | 98.1 / 98.9 / 99.0 | 86.80 / 93.98 / 95.61 | 86.72 / 93.09 / 94.31 |
 
 ### Convergence
 
-From each run's `train_log.csv` (logged every 20 steps, 200-step moving average) and `val_log.csv`.
+From each run's `train_log.csv` (logged every 20 steps, 1000-step moving average) and `val_log.csv`.
 
-![Training loss and positive-negative similarity gap per step, runs 1-5](images/salad_training_loss.png)
+![Training loss and positive-negative similarity gap per step, runs 1-6](images/salad_training_loss.png)
 
-Runs 2-5 drop fastest in the first 1000 steps; after that the loss swings between about 0.7 and 1.2 in the same
-pattern in all four runs. The runs share seed 42, so they see the same sequence of easy and hard batches. The
-mined similarity gap levels off at about 0.12. Run 1 trains on a small GSV subset whose loss is not on the same scale.
+Runs 2-6 share seed 42, so they see the same batches and their curves overlap. The loss swings once per epoch
+(~2040 steps), the same in every epoch. Run 6's average loss keeps falling, from about 0.95 at epoch 4 to 0.72 at
+epoch 20. The mined similarity gap levels off at about 0.12 after the first 2000 steps. Run 1 trains on a small GSV
+subset, so its loss is not comparable.
 
-![Validation R@1 per epoch, runs 2-5](images/salad_validation_recall.png)
+![Validation R@1 per epoch, runs 2-6](images/salad_validation_recall.png)
 
-Held-out places level off by epoch 3, but Pitts30k and MSLS R@1 are still climbing at epoch 4 (+0.7 to +2.3 points
-over epoch 3 in run 5). A longer schedule would likely gain more on the external sets.
+Runs 2-5 stop at epoch 4 while Pitts30k and MSLS R@1 are still climbing. Run 6 keeps climbing until about epoch 16
+and is flat after that: Pitts30k 84.04 -> 86.80 and MSLS 79.81 -> 86.72 R@1 against run 5.
 
 ![Run 1 validation recall per epoch](images/salad_run1_validation_recall.png)
 
@@ -133,9 +136,13 @@ prior; recall at <0.25 m 2°, <0.5 m 5°, <1 m 10°:
 | SALAD run 2 | 54.2% | 58.2% | 60.8% |
 | SALAD run 3 (leaked) | 56.1% | 57.6% | 60.8% |
 | SALAD run 4 (leaked) | 57.2% | 59.5% | 62.5% |
-| **SALAD run 5** | **56.5%** | **58.9%** | **62.7%** |
+| SALAD run 5 | 56.5% | 58.9% | 62.7% |
+| **SALAD run 6** (20 epochs) | **56.7%** | **61.5%** | **65.1%** |
 
 Run 5, trained without the benchmark sessions, is within a point of the leaked runs and 2.3 points above run 2 (one run
-each, so small gaps may be noise).
-Median translation error drops from 0.768 m (class token) to 0.083 m (run 5). With a 1 m / 15° pose prior all
-retrieval methods land at 60-62% under 0.25 m.
+each, so small gaps may be noise). Run 6 matches run 5 at 0.25 m and gains 2.4-2.6 points at 0.5 m and 1 m.
+Median translation error drops from 0.768 m (class token) to 0.073 m (run 6). With a 1 m / 15° pose prior all
+retrieval methods land at 60-62% under 0.25 m (run 6: 59.8 / 64.2 / 68.1%; run 5: 61.2 / 66.0 / 68.1%).
+
+On the 178 queries outside the map's coverage, run 6 is clearly ahead: 20.2 / 29.8 / 37.6% against 16.3 / 20.8 /
+24.2% for run 5.
