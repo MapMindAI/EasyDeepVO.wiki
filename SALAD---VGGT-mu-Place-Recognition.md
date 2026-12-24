@@ -120,9 +120,6 @@ subset, so its loss is not comparable.
 Runs 2-5 stop at epoch 4 while Pitts30k and MSLS R@1 are still climbing. Run 6 keeps climbing until about epoch 16
 and is flat after that: Pitts30k 84.04 -> 86.80 and MSLS 79.81 -> 86.72 R@1 against run 5.
 
-![Run 1 validation recall per epoch](images/salad_run1_validation_recall.png)
-
-Run 1 (24 short epochs) is flat at 92% R@1 from epoch 9.
 
 ### VGGT-μ localization
 
